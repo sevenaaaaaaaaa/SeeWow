@@ -7,6 +7,8 @@ import '../data/library_store.dart';
 import '../data/online_source_store.dart';
 import '../domain/library_intelligence.dart';
 import '../domain/media_item.dart';
+import 'cms_vod_client.dart';
+import 'online_catalog.dart';
 import 'online_vod_service.dart';
 import 'work_aggregator.dart';
 
@@ -169,6 +171,7 @@ class OnlineFeedController extends ChangeNotifier {
     this._agent, {
     OnlineVodService? service,
     this.ttl = const Duration(minutes: 30),
+    this.allowNsfw = false,
   }) : _service = service ?? OnlineVodService() {
     _online.addListener(_scheduleRefresh);
   }
@@ -184,6 +187,55 @@ class OnlineFeedController extends ChangeNotifier {
   bool _disposed = false;
   Timer? _debounce;
   int _generation = 0;
+
+  /// 全量编目池（跨站同名同年去重后）：分类筛选 / 专题 / 明星的底料。
+  List<OnlineSearchHit> _catalogAll = const [];
+  final Map<OnlineGenre, List<OnlineSearchHit>> _catalogByGenre = {};
+  OnlineWallFilter _filter = const OnlineWallFilter.all();
+
+  /// NSFW 隔离池：伦理 / 福利等分类与强成人标记的内容一律进这里，
+  /// 永不出现在主空间的墙、专题、明星与推荐里；解耦空间（allowNsfw）
+  /// 通过 NSFW 筛选位单独查看。
+  List<OnlineSearchHit> _nsfwAll = const [];
+
+  /// 编目时是否保留 NSFW 隔离池的查看入口。主空间恒为 false；
+  /// 解耦空间置 true——NSFW 不是消失，是被移到该在的地方。
+  final bool allowNsfw;
+
+  int get nsfwCount => _nsfwAll.length;
+
+  /// 当前生效的墙面筛选。首页与媒体库共享同一个选择。
+  OnlineWallFilter get filter => _filter;
+
+  void setFilter(OnlineWallFilter value) {
+    if (_filter.identicalTo(value)) return;
+    _filter = value;
+    notifyListeners();
+  }
+
+  int get catalogCount => _catalogAll.length;
+
+  /// 明星索引：按编目池出场次数排序的前几位。
+  List<MapEntry<String, int>> get actors => topActors(_catalogAll);
+
+  /// 按当前筛选出的在线条目；「全部」返回空表（调用方回退到本地+在线
+  /// 混排墙），其余都按年份倒序——最新上映 / 最新剧集排前面。
+  /// NSFW 筛选从隔离池取数，永远摸不到干净池。
+  List<OnlineSearchHit> filteredOnline() {
+    final source = _filter.nsfw ? _nsfwAll : _catalogAll;
+    final hits = [
+      for (final hit in source)
+        if (_filter.matches(hit)) hit,
+    ];
+    hits.sort(
+      (a, b) => (int.tryParse(b.item.year) ?? 0)
+          .compareTo(int.tryParse(a.item.year) ?? 0),
+    );
+    return hits;
+  }
+
+  /// 打开详情时合并同名的全部编目候选，多站择优。
+  List<OnlineSearchHit> get catalogAll => _catalogAll;
 
   OnlineFeedState get state => _state;
   OnlineFeed? get feed => _feed;
@@ -236,24 +288,115 @@ class OnlineFeedController extends ChangeNotifier {
         WorkAggregator.normalizeTitle(item.showTitle ?? item.title),
     }..removeWhere((name) => name.isEmpty);
 
-    final picks = <OnlineSearchHit>[];
-    final drama = <OnlineSearchHit>[];
-    final failures = <String, String>{};
     try {
-      // 前 3 个关键词逐类浏览（口味类型），最后一个固定问短剧分类。
-      final browseKeywords = keywords.take(3).toList();
-      for (final keyword in browseKeywords) {
-        final outcome = await _service.browse(sites, categoryKeyword: keyword);
-        picks.addAll(outcome.hits);
-        failures.addAll(outcome.failures);
-        if (_disposed || generation != _generation) return;
+      // 全量编目：每个站点拉一次分类表，按六大类各取第一个命中分类的
+      // 第一页（每站最多 4 类，控制请求量）。分类池是分类筛选、专题、
+      // 明星索引与个性化推荐共用的地基——不再只盯着短剧抓。
+      final pool = <OnlineSearchHit>[];
+      final nsfwPool = <OnlineSearchHit>[];
+      final failures = <String, String>{};
+      var cursor = 0;
+      Future<void> catalogWorker() async {
+        while (true) {
+          final index = cursor++;
+          if (index >= sites.length) return;
+          final site = sites[index];
+          final client = _service.clientForSite(site);
+          try {
+            final categories = await client
+                .categories()
+                .timeout(_service.perSiteTimeout);
+            // 每类取第一个命中分类；类型顺序即优先级，短剧最先。
+            final chosen = <CmsVodCategory>[];
+            for (final genre in OnlineGenre.values) {
+              final match = categories.firstWhere(
+                (category) => classifyCategory(category.name) == genre,
+                orElse: () => const CmsVodCategory(-1, ''),
+              );
+              if (match.id > 0) chosen.add(match);
+              if (chosen.length >= 4) break;
+            }
+            for (final category in chosen) {
+              final items = await client
+                  .list(categoryId: category.id)
+                  .timeout(_service.perSiteTimeout);
+              for (final item in items) {
+                if (!item.hasPlayableSource) continue;
+                final hit = OnlineSearchHit(
+                  site,
+                  item,
+                  category: item.typeName.isEmpty
+                      ? category.name
+                      : item.typeName,
+                );
+                // NSFW 一律分流：主空间永远干净；解耦空间也只能在
+                // NSFW 筛选位里单独看到。某些站本身就是聚合站，分类
+                // 筛不干净的内容在这里被拦在主墙外。
+                if (looksNsfw(hit)) {
+                  nsfwPool.add(hit);
+                } else {
+                  pool.add(hit);
+                }
+              }
+            }
+          } on TimeoutException {
+            failures[site.name] = '超时未响应';
+          } on FormatException catch (error) {
+            failures[site.name] = error.message;
+          } catch (_) {
+            failures[site.name] = '无法连接';
+          } finally {
+            client.close();
+            // 每个站点编目完就推一帧：墙上的筛选数量是渐进长出来的。
+            if (generation == _generation && !_disposed) notifyListeners();
+          }
+        }
       }
-      final dramaOutcome = await _service.browse(sites, categoryKeyword: '短剧');
-      drama.addAll(dramaOutcome.hits);
-      failures.addAll(dramaOutcome.failures);
+
+      await Future.wait(
+        List.generate(
+          _service.concurrency.clamp(1, sites.length),
+          (_) => catalogWorker(),
+        ),
+      );
+      if (_disposed || generation != _generation) return;
+
+      // 跨站同名同年的只留一条：筛选墙上不该一排重复海报。
+      final seenTitles = <String>{};
+      final catalog = [
+        for (final hit in pool)
+          if (seenTitles.add(
+            '${WorkAggregator.normalizeTitle(hit.item.name)}|${hit.item.year}',
+          ))
+            hit,
+      ];
+      _catalogAll = catalog;
+      final seenNsfw = <String>{};
+      _nsfwAll = [
+        for (final hit in nsfwPool)
+          if (seenNsfw.add(
+            '${WorkAggregator.normalizeTitle(hit.item.name)}|${hit.item.year}',
+          ))
+            hit,
+      ];
+      _catalogByGenre
+        ..clear()
+        ..addEntries([
+          for (final genre in OnlineGenre.values)
+            MapEntry(
+              genre,
+              [
+                for (final hit in catalog)
+                  if (classifyCategory(hit.category) == genre) hit,
+              ],
+            ),
+          ]);
 
       final rankedPicks = engine.rank(
-        picks,
+        [
+          for (final hit in catalog)
+            if (classifyCategory(hit.category) != OnlineGenre.shortDrama) hit,
+        ],
         preferredGenres: taste.genres.toSet(),
         watchedTitles: watchedTitles,
         dislikedTitles: dislikedTitles,
@@ -262,7 +405,10 @@ class OnlineFeedController extends ChangeNotifier {
         limit: 18,
       );
       final rankedDrama = engine.rank(
-        drama,
+        [
+          for (final hit in catalog)
+            if (classifyCategory(hit.category) == OnlineGenre.shortDrama) hit,
+        ],
         preferredGenres: taste.genres.toSet(),
         watchedTitles: watchedTitles,
         dislikedTitles: dislikedTitles,
@@ -292,6 +438,9 @@ class OnlineFeedController extends ChangeNotifier {
           ? OnlineFeedState.failed
           : OnlineFeedState.ready;
       _refreshedAt = DateTime.now();
+    } on TimeoutException {
+      if (generation != _generation || _disposed) return;
+      if (_feed == null) _state = OnlineFeedState.failed;
     } catch (_) {
       if (generation != _generation || _disposed) return;
       // 网络全挂时保留上一份内容；第一次就挂则如实报失败。

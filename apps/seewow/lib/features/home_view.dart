@@ -8,6 +8,7 @@ import '../design/skin.dart';
 import '../design/waterfall.dart';
 import '../domain/library_intelligence.dart';
 import '../domain/media_item.dart';
+import '../sources/online_catalog.dart';
 import '../sources/online_feed.dart';
 import '../sources/online_vod_service.dart';
 import '../sources/work_aggregator.dart';
@@ -118,6 +119,8 @@ class _HomeViewState extends State<HomeView> {
         }..removeWhere((name) => name.isEmpty),
       );
       final keywords = onlineFeed?.keywords;
+      // 选了分类 / 专题 / 明星时，墙切到纯在线的筛选结果；「全部」走混排。
+      final filtered = widget.feed?.filteredOnline() ?? const <OnlineSearchHit>[];
       return LayoutBuilder(
         builder: (context, constraints) {
           final compact = constraints.maxWidth < 700;
@@ -551,7 +554,25 @@ class _HomeViewState extends State<HomeView> {
                           ),
                   ),
                   const SizedBox(height: 16),
-                  if (wall.isEmpty)
+                  if (widget.feed != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: OnlineFilterChips(controller: widget.feed!),
+                    ),
+                  // 选了分类 / 专题 / 明星：纯在线的筛选墙，按年份倒序。
+                  if (filtered.isNotEmpty)
+                    WowWaterfall(
+                      itemCount: filtered.length,
+                      itemBuilder: (context, n, cellWidth) => OnlineFilmCard(
+                        hit: filtered[n],
+                        onOpen: () => widget.onOpenOnline?.call(filtered[n]),
+                      ),
+                    )
+                  else if (widget.feed != null && !widget.feed!.filter.isAll)
+                    const CinemaPanel(
+                      child: Text('这个筛选下暂时没有在线内容。换一个分类、专题或明星，或点「换一批」重新抓取。'),
+                    )
+                  else if (wall.isEmpty)
                     const CinemaPanel(
                       child: Text('暂无未看推荐。添加更多影片、连接在线源，或在媒体库恢复不感兴趣的条目。'),
                     )
@@ -810,4 +831,125 @@ class OnlineFilmCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 在线墙的筛选排：分类 / 专题 / 明星，三排各选一个，互斥于「全部」。
+/// 数据来自编目池；明星位随池子渐进长出来。
+class OnlineFilterChips extends StatelessWidget {
+  const OnlineFilterChips({super.key, required this.controller});
+
+  final OnlineFeedController controller;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      final filter = controller.filter;
+      final actors = controller.actors;
+      Widget row(String label, List<Widget> chips) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 0,
+          runSpacing: 0,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Text(
+                label,
+                style: WowType.monoLabel(
+                  8.5,
+                  color: WowColors.fade(0.34),
+                  spacing: 2,
+                ),
+              ),
+            ),
+            ...chips,
+          ],
+        ),
+      );
+      Widget chip(String label, bool selected, VoidCallback onTap) => Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: ActionChip(
+          label: Text(label, style: const TextStyle(fontSize: 11)),
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          backgroundColor: selected
+              ? WowColors.accent.withValues(alpha: 0.16)
+              : WowColors.fade(0.05),
+          side: BorderSide(
+            color: selected
+                ? WowColors.accent.withValues(alpha: 0.45)
+                : WowColors.fade(0.08),
+          ),
+          onPressed: onTap,
+        ),
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (controller.catalogCount > 0) ...[
+            row('分类', [
+              chip(
+                '全部',
+                filter.isAll,
+                () => controller.setFilter(const OnlineWallFilter.all()),
+              ),
+              chip(
+                '最新',
+                filter.latest,
+                () => controller.setFilter(const OnlineWallFilter.latest()),
+              ),
+              for (final genre in OnlineGenre.values)
+                chip(
+                  genre.label,
+                  filter.genre == genre,
+                  () => controller.setFilter(
+                    filter.genre == genre
+                        ? const OnlineWallFilter.all()
+                        : OnlineWallFilter.genre(genre),
+                  ),
+                ),
+              // NSFW 隔离区只在解耦空间可见（主空间控制器不保留该池）。
+              if (controller.allowNsfw && controller.nsfwCount > 0)
+                chip(
+                  'NSFW · ${controller.nsfwCount}',
+                  filter.nsfw,
+                  () => controller.setFilter(
+                    filter.nsfw
+                        ? const OnlineWallFilter.all()
+                        : const OnlineWallFilter.nsfw(),
+                  ),
+                ),
+            ]),
+            row('专题', [
+              for (final topic in presetTopics)
+                chip(
+                  topic.name,
+                  filter.topic?.name == topic.name,
+                  () => controller.setFilter(
+                    filter.topic?.name == topic.name
+                        ? const OnlineWallFilter.all()
+                        : OnlineWallFilter.topic(topic),
+                  ),
+                ),
+            ]),
+            if (actors.isNotEmpty)
+              row('明星', [
+                for (final entry in actors)
+                  chip(
+                    entry.key,
+                    filter.actor == entry.key,
+                    () => controller.setFilter(
+                      filter.actor == entry.key
+                          ? const OnlineWallFilter.all()
+                          : OnlineWallFilter.actor(entry.key),
+                    ),
+                  ),
+              ]),
+          ],
+        ],
+      );
+    },
+  );
 }

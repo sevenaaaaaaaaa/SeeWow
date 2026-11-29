@@ -78,6 +78,9 @@ class OnlineVodService {
   final int concurrency;
   final Duration perSiteTimeout;
 
+  /// 编目等更复杂的流程直接借走客户端工厂（测试注入从这里生效）。
+  OnlineCmsClient clientForSite(OnlineSite site) => _clientFor(site.api);
+
   /// 按分类关键词横向浏览（默认「短剧」）。
   ///
   /// 先读每个站的分类表，只拉命中关键词的那几个分类的第一页 —— 采集站的分类

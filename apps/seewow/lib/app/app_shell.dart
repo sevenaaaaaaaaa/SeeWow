@@ -11,7 +11,6 @@ import 'shake_refresh.dart';
 import '../data/iptv_store.dart';
 import '../data/online_source_store.dart';
 import '../data/library_store.dart';
-import '../design/brand_mark.dart';
 import '../design/cinema_widgets.dart';
 import '../design/liquid_glass.dart';
 import '../design/liquid_nav.dart';
@@ -324,6 +323,7 @@ class _AppShellState extends State<AppShell> {
     final pool = [
       if (feed != null) ...feed.picks,
       if (feed != null) ...feed.dramaPicks,
+      if (_onlineFeed != null) ..._onlineFeed!.catalogAll,
     ];
     final key = WorkAggregator.normalizeTitle(hit.item.name);
     final same = pool
@@ -384,8 +384,14 @@ class _AppShellState extends State<AppShell> {
       _collection = null;
       _agent = AgentController(_store);
       // 换空间就是换了一份口味与历史：在线内容墙跟着空间重建。
+      // 解耦空间保留 NSFW 隔离区的查看入口；主空间永远干净。
       _onlineFeed?.dispose();
-      _onlineFeed = OnlineFeedController(widget.online, _store, _agent);
+      _onlineFeed = OnlineFeedController(
+        widget.online,
+        _store,
+        _agent,
+        allowNsfw: true,
+      );
     });
     _agent.load().catchError((Object error) {
       debugPrint('Agent history unavailable');
@@ -772,6 +778,11 @@ class _AppShellState extends State<AppShell> {
                   Expanded(
                     child: Column(
                       children: [
+                        // 桌面（≥760，有侧栏/导航条）不再有独立的顶部黑杠：
+                        // 就几个动作按钮却常驻一整行，占掉 68px 还切断了
+                        // 主视觉。动作并入侧栏（搜索在 logo 位，功能在底行）；
+                        // 手机没有侧栏，这行标题 + 图标是唯一骨架，保留。
+                        if (width < 760)
                         Container(
                           height: 68,
                           padding: EdgeInsets.symmetric(
@@ -1131,6 +1142,63 @@ class _AppShellState extends State<AppShell> {
     ),
   );
 
+  /// 侧栏底部功能行的四个动作。rail（窄导航条）下用 Wrap 折行。
+  List<Widget> _sideActions() => [
+    Tooltip(
+      message: _inSpace ? '回到主空间' : '进入解耦空间',
+      child: IconButton(
+        visualDensity: VisualDensity.compact,
+        onPressed: _toggleSpace,
+        icon: Icon(
+          _inSpace ? Icons.layers_rounded : Icons.home_work_outlined,
+          size: 19,
+          color: _inSpace ? WowColors.accent : null,
+        ),
+      ),
+    ),
+    Tooltip(
+      message: '刷新片库',
+      child: IconButton(
+        visualDensity: VisualDensity.compact,
+        onPressed: _store.scanning ? null : _refreshLibrary,
+        icon: _store.scanning
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.refresh, size: 19),
+      ),
+    ),
+    ListenableBuilder(
+      listenable: _downloads,
+      builder: (context, _) {
+        final active = _downloads.activeCount;
+        return IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: '离线缓存',
+          onPressed: _openDownloads,
+          icon: active > 0
+              ? Badge.count(
+                  count: active,
+                  child: const Icon(Icons.downloading, size: 19),
+                )
+              : const Icon(
+                  Icons.download_for_offline_outlined,
+                  size: 19,
+                ),
+        );
+      },
+    ),
+    Tooltip(
+      message: '我的待看',
+      child: IconButton(
+        visualDensity: VisualDensity.compact,
+        onPressed: () => _library(watch: WatchFilter.watchlist),
+        icon: const Icon(Icons.bookmark_border, size: 19),
+      ),
+    ),
+  ];
   Widget _navigation(bool rail) => SizedBox(
     width: rail ? 76 : 210,
     child: SkinSurface(
@@ -1139,44 +1207,60 @@ class _AppShellState extends State<AppShell> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // 侧栏顶部：logo 没有信息量，这个位置给「搜索」——原顶部黑杠
+          // 里唯一每天要用的动作。⌘K 快捷键不变，点这里同一条搜索流。
           Padding(
-            padding: EdgeInsets.fromLTRB(rail ? 20 : 24, 26, 16, 30),
-            child: Row(
-              children: [
-                // The app icon and the sidebar now show the same mark: a
-                // play shard cut from glass. An accent square with a play
-                // glyph in it is what every media app already has.
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: WowColors.accent,
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Center(
-                    child: WowMark(
-                      size: 27,
-                      monochrome: true,
-                      color: WowColors.onAccent,
-                    ),
-                  ),
+            padding: EdgeInsets.fromLTRB(rail ? 12 : 20, 20, 12, 20),
+            child: PressableLens(
+              radius: 99,
+              onTap: _search,
+              semanticLabel: '搜索你的影院',
+              child: LiquidGlass(
+                radius: 99,
+                edge: .26,
+                lifted: false,
+                padding: EdgeInsets.symmetric(
+                  horizontal: rail ? 0 : 14,
+                  vertical: rail ? 0 : 12,
                 ),
-                if (!rail) ...[
-                  const SizedBox(width: 10),
-                  const Flexible(
-                    child: Text(
-                      'SeeWow',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -.8,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+                child: SizedBox(
+                  height: rail ? 42 : null,
+                  width: rail ? 42 : null,
+                  child: rail
+                      ? Center(
+                          child: Icon(
+                            Icons.search,
+                            size: 19,
+                            color: WowColors.muted,
+                          ),
+                        )
+                      : Row(
+                          children: [
+                            Icon(
+                              Icons.search,
+                              size: 17,
+                              color: WowColors.muted,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                '搜索你的影院',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: WowColors.muted,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              Platform.isMacOS ? '⌘K' : 'Ctrl K',
+                              style: WowType.monoLabel(9.5),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
             ),
           ),
           if (!rail)
@@ -1253,6 +1337,22 @@ class _AppShellState extends State<AppShell> {
                   ),
               ],
             ),
+          ),
+          // 原顶部黑杠里的动作并入侧栏底部：空间切换 / 刷新 / 离线缓存 / 待看。
+          // 连接片源不重复出现——「片源与订阅」就在导航里。
+          Padding(
+            padding: EdgeInsets.fromLTRB(rail ? 12 : 16, 2, rail ? 12 : 16, 12),
+            child: rail
+                ? Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.center,
+                    children: _sideActions(),
+                  )
+                : Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: _sideActions(),
+                  ),
           ),
           if (!rail)
             Padding(

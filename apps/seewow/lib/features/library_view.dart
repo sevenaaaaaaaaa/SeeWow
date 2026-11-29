@@ -12,7 +12,7 @@ import '../domain/library_intelligence.dart';
 import '../domain/catalog_category.dart';
 import '../domain/media_item.dart';
 import 'batch_scrape_view.dart';
-import 'home_view.dart' show OnlineFilmCard;
+import 'home_view.dart' show OnlineFilmCard, OnlineFilterChips;
 import 'metadata_language_batch.dart';
 import '../sources/online_feed.dart';
 import '../sources/online_vod_service.dart';
@@ -964,7 +964,10 @@ class _OnlineWall extends StatelessWidget {
     listenable: feed,
     builder: (context, _) {
       final data = feed.feed;
-      final hits = [...?data?.picks, ...?data?.dramaPicks];
+      // 「全部」= 个性化推荐混排；其余筛选走编目池按年份倒序。
+      final hits = feed.filter.isAll
+          ? [...?data?.picks, ...?data?.dramaPicks]
+          : feed.filteredOnline();
       final header = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -982,6 +985,8 @@ class _OnlineWall extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
+          OnlineFilterChips(controller: feed),
+          const SizedBox(height: 6),
         ],
       );
       if (feed.state == OnlineFeedState.loading && hits.isEmpty) {

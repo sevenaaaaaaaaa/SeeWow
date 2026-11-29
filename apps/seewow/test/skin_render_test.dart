@@ -136,14 +136,15 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 1400));
       await tester.pumpAndSettle();
+      // 侧栏顶部现在是搜索胶囊（logo 已撤）；主题探针改用侧栏底部
+      // 功能行的「离线缓存」按钮——rail 与侧栏两种宽度下都存在。
+      final themeProbe = find.byTooltip('离线缓存');
       expect(
-        Theme.of(tester.element(find.text('SeeWow').first)).brightness,
+        Theme.of(tester.element(themeProbe)).brightness,
         WowSkin.I.isLight ? Brightness.light : Brightness.dark,
       );
       expect(
-        DefaultTextStyle.of(tester.element(find.text('SeeWow').first))
-            .style
-            .color,
+        DefaultTextStyle.of(tester.element(themeProbe)).style.color,
         WowColors.text,
       );
       final boundary =
