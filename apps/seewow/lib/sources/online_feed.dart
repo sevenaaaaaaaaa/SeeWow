@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../agent/agent_controller.dart';
 import '../data/library_store.dart';
 import '../data/online_source_store.dart';
+import '../domain/library_intelligence.dart';
 import '../domain/media_item.dart';
 import 'online_vod_service.dart';
 import 'work_aggregator.dart';
@@ -316,4 +317,70 @@ extension OnlineFeedItemLookup on LibraryStore {
     }
     return null;
   }
+}
+
+/// 首页瀑布流的一个格子：要么是本地条目，要么是在线条目。
+class WallEntry {
+  const WallEntry.local(MediaItem this.local, this.score)
+      : online = null,
+        isOnline = false;
+  const WallEntry.online(OnlineSearchHit this.online, this.score)
+      : local = null,
+        isOnline = true;
+
+  final MediaItem? local;
+  final OnlineSearchHit? online;
+  final bool isOnline;
+  final double score;
+
+  String get name => isOnline
+      ? (online?.item.name ?? '')
+      : (local?.showTitle ?? local?.title ?? '');
+}
+
+/// 千人千面瀑布流的混排器。
+///
+/// 只做打分合并不硬性配额：本地第 i 名 = base × (n−i)/n 递减；在线第 j 名 =
+/// onlineBase × (m−j)/m + floor。floor 保证在线内容永远压得住本地尾部的
+/// 长尾（否则本地片库一大，在线推荐一整页都轮不上——那又退回「隔离在
+/// 单独页里」的老问题）；顶部则由最强信号说了算。片库已有同名的在线
+/// 条目直接出局：墙是发现位，不重复陈列家里的货。
+List<WallEntry> mixWall(
+  List<FilmPick> localPicks,
+  List<OnlineSearchHit> onlinePicks, {
+  required Set<String> libraryTitles,
+  double localBase = 20,
+  double onlineBase = 16,
+  double onlineFloor = 6,
+  int limit = 60,
+}) {
+  final entries = <WallEntry>[];
+  final localCount = localPicks.length;
+  for (var i = 0; i < localCount; i++) {
+    entries.add(
+      WallEntry.local(
+        localPicks[i].item,
+        localBase * (localCount - i) / localCount,
+      ),
+    );
+  }
+  final onlineCount = onlinePicks.length;
+  for (var j = 0; j < onlineCount; j++) {
+    final hit = onlinePicks[j];
+    final name = WorkAggregator.normalizeTitle(hit.item.name);
+    if (libraryTitles.contains(name)) continue;
+    entries.add(
+      WallEntry.online(
+        hit,
+        onlineFloor +
+            onlineBase * (onlineCount - j) / (onlineCount == 0 ? 1 : onlineCount),
+      ),
+    );
+  }
+  entries.sort((a, b) {
+    final order = b.score.compareTo(a.score);
+    if (order != 0) return order;
+    return a.isOnline ? 1 : -1;
+  });
+  return entries.take(limit).toList();
 }

@@ -1321,6 +1321,8 @@ class _AppShellState extends State<AppShell> {
       onPlayQueue: _playDramaQueue,
       onSources: () => _select(Section.sources),
       onOnline: () => _select(Section.online),
+      feed: _onlineFeed,
+      onOpenOnline: _openOnlineHit,
     ),
     Section.music => LibraryView(
       key: const ValueKey('music'),

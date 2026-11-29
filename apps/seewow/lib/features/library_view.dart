@@ -7,6 +7,7 @@ import '../design/liquid_glass.dart';
 import '../design/skeleton.dart';
 import '../design/tokens.dart';
 import '../design/skin.dart';
+import '../design/waterfall.dart';
 import '../domain/library_intelligence.dart';
 import '../domain/catalog_category.dart';
 import '../domain/media_item.dart';
@@ -1031,17 +1032,9 @@ class _OnlineWall extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           header,
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 4,
-              childAspectRatio: 160 / 310,
-              crossAxisSpacing: 16,
-              mainAxisSpacing: 16,
-            ),
+          WowWaterfall(
             itemCount: hits.length,
-            itemBuilder: (context, n) => OnlineFilmCard(
+            itemBuilder: (context, n, cellWidth) => OnlineFilmCard(
               hit: hits[n],
               onOpen: () => onOpen(hits[n]),
             ),

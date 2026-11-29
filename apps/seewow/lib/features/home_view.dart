@@ -5,11 +5,12 @@ import '../design/cinema_widgets.dart';
 import '../design/liquid_glass.dart';
 import '../design/tokens.dart';
 import '../design/skin.dart';
-import '../domain/catalog_category.dart';
-import '../domain/collection_engine.dart';
+import '../design/waterfall.dart';
+import '../domain/library_intelligence.dart';
 import '../domain/media_item.dart';
 import '../sources/online_feed.dart';
 import '../sources/online_vod_service.dart';
+import '../sources/work_aggregator.dart';
 
 class HomeView extends StatefulWidget {
   const HomeView({
@@ -58,21 +59,6 @@ class _HomeViewState extends State<HomeView> {
   double _pull = 0;
   bool _spaceTriggered = false;
 
-  // Shelves are rebuilt only when the library actually changes: the engine
-  // walks every item, and the home feed rebuilds on every taste or progress
-  // notification.
-  List<AutoCollection> _shelves = const [];
-  String _shelfSignature = '';
-
-  List<AutoCollection> _autoShelves(LibraryStore store) {
-    final items = store.items;
-    final signature = '${store.revision}:${items.length}:${store.taste.genres.length}';
-    if (signature == _shelfSignature) return _shelves;
-    _shelfSignature = signature;
-    _shelves = const CollectionEngine().build(items);
-    return _shelves;
-  }
-
   bool _onScroll(ScrollNotification notification) {
     if (notification is ScrollEndNotification) {
       _pull = 0;
@@ -108,109 +94,30 @@ class _HomeViewState extends State<HomeView> {
     }
   }
 
-  Widget _shelf(String title, String subtitle, List<MediaItem> items) {
-    if (items.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 30),
-        SectionTitle(title, subtitle: subtitle),
-        const SizedBox(height: 16),
-        SizedBox(
-          height: 310,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: items.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 16),
-            itemBuilder: (_, n) => SizedBox(
-              width: 160,
-              child: FilmCard(
-                item: items[n],
-                store: widget.store,
-                onOpen: () => widget.onOpen(items[n]),
-                onPlay: () => widget.onPlay(items[n]),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// 在线货架：与本地货架同一张海报尺寸，卡片右上角带「在线」角标。
-  Widget _onlineShelf(
-    BuildContext context,
-    String title,
-    String subtitle,
-    List<OnlineSearchHit> hits,
-  ) {
-    final feed = widget.feed;
-    if (hits.isEmpty || feed == null || widget.onOpenOnline == null) {
-      return const SizedBox.shrink();
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 30),
-        SectionTitle(
-          title,
-          subtitle: subtitle,
-          action: TextButton(
-            onPressed: () => feed.refresh(force: true),
-            child: Text(feed.state == OnlineFeedState.loading ? '刷新中…' : '换一批 →'),
-          ),
-        ),
-        const SizedBox(height: 16),
-        SizedBox(
-          height: 310,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: hits.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 16),
-            itemBuilder: (_, n) => SizedBox(
-              width: 160,
-              child: OnlineFilmCard(
-                hit: hits[n],
-                onOpen: () => widget.onOpenOnline!(hits[n]),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.store, widget.feed]),
     builder: (context, _) {
       final store = widget.store;
-      final picks = store.recommendations(limit: 12);
+      final picks = store.recommendations(limit: 24);
       final onlineFeed = widget.feed?.feed;
       final featured =
           picks.firstOrNull?.item ??
           store.movies.firstOrNull ??
           store.items.firstOrNull;
-      final recent = [...store.movies]
-        ..sort(
-          (a, b) => (b.addedAt ?? DateTime(1970)).compareTo(
-            a.addedAt ?? DateTime(1970),
-          ),
-        );
-      final documentaries = filterCategory(
-        store.items,
-        CatalogCategory.documentary,
-      ).take(12).toList();
-      final shortDramas = <MediaItem>[];
-      final seenShows = <String>{};
-      for (final item in filterCategory(
-        store.items,
-        CatalogCategory.shortDrama,
-      )) {
-        final key = item.showTitle ?? item.displayTitle;
-        if (seenShows.add(key)) shortDramas.add(item);
-        if (shortDramas.length >= 12) break;
-      }
+      // 电视墙：本地推荐与在线推荐按分混排，这就是首页的主体。
+      final wall = mixWall(
+        picks,
+        [
+          ...?onlineFeed?.picks,
+          ...?onlineFeed?.dramaPicks,
+        ],
+        libraryTitles: {
+          for (final item in store.items)
+            WorkAggregator.normalizeTitle(item.showTitle ?? item.title),
+        }..removeWhere((name) => name.isEmpty),
+      );
+      final keywords = onlineFeed?.keywords;
       return LayoutBuilder(
         builder: (context, constraints) {
           final compact = constraints.maxWidth < 700;
@@ -622,58 +529,56 @@ class _HomeViewState extends State<HomeView> {
                       ),
                     ),
                   ],
-                  if (recent.isNotEmpty)
-                    _shelf('最近加入', '刚入库的影片 · 摇一摇可刷新', recent.take(12).toList()),
-                  if (documentaries.isNotEmpty)
-                    _shelf('纪录片', '纪实、自然与人文片单', documentaries),
-                  if (shortDramas.isNotEmpty)
-                    _shelf('短剧', '单集 20 分钟内 · 竖屏短剧优先', shortDramas),
-                  if (onlineFeed != null && onlineFeed.picks.isNotEmpty)
-                    _onlineShelf(
-                      context,
-                      '在线为你放映',
-                      '按「${onlineFeed.keywords.join(' / ')}」'
-                      '从 ${onlineFeed.siteCount} 个采集站挑的 · 本机排序，不外发浏览数据',
-                      onlineFeed.picks,
-                    ),
-                  if (onlineFeed != null && onlineFeed.dramaPicks.isNotEmpty)
-                    _onlineShelf(
-                      context,
-                      '在线短剧',
-                      '采集站短剧分类 · 与综合货架去重',
-                      onlineFeed.dramaPicks,
-                    ),
-                  for (final shelf in _autoShelves(store))
-                    _shelf(shelf.title, shelf.subtitle, shelf.items),
+                  // 电视墙主体：本地与在线按分混排成一面瀑布流。Apple TV /
+                  // Infuse 首页的密度——内容铺满页面，而不是几个横排货架
+                  // 漂在空白里。副标题写明排序信号，千人千面可解释。
                   const SizedBox(height: 30),
                   SectionTitle(
-                    '为你，再多一点发现',
-                    subtitle: store.taste.genres.isEmpty
-                        ? '根据喜欢与观看记录在本地排序 · 可在「调整我的口味」设置偏好'
-                        : '偏爱 ${store.taste.genres.join(' / ')} · 不感兴趣的影片会退出推荐',
+                    '为你放映',
+                    subtitle: keywords == null || keywords.isEmpty
+                        ? '根据口味、观看记录与 Agent 需求混排本地片库与在线源 · 本机排序'
+                        : '按「${keywords.join(' / ')}」混排本地片库与 ${onlineFeed?.siteCount ?? 0} 个在线源 · 本机排序，不外发浏览数据',
+                    action: widget.feed == null
+                        ? null
+                        : TextButton(
+                            onPressed: () =>
+                                widget.feed!.refresh(force: true),
+                            child: Text(
+                              widget.feed!.state == OnlineFeedState.loading
+                                  ? '刷新中…'
+                                  : '换一批 →',
+                            ),
+                          ),
                   ),
-                  const SizedBox(height: 18),
-                  if (picks.isEmpty)
+                  const SizedBox(height: 16),
+                  if (wall.isEmpty)
                     const CinemaPanel(
-                      child: Text('暂无未看推荐。添加更多影片，或在媒体库恢复不感兴趣的条目。'),
+                      child: Text('暂无未看推荐。添加更多影片、连接在线源，或在媒体库恢复不感兴趣的条目。'),
                     )
                   else
-                    SizedBox(
-                      height: 310,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: picks.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 16),
-                        itemBuilder: (_, n) => SizedBox(
-                          width: 160,
-                          child: FilmCard(
-                            item: picks[n].item,
-                            store: store,
-                            reason: picks[n].reason,
-                            onOpen: () => widget.onOpen(picks[n].item),
-                          ),
-                        ),
-                      ),
+                    WowWaterfall(
+                      itemCount: wall.length,
+                      itemBuilder: (context, n, cellWidth) {
+                        final entry = wall[n];
+                        return entry.isOnline
+                            ? OnlineFilmCard(
+                                hit: entry.online!,
+                                onOpen: () =>
+                                    widget.onOpenOnline?.call(entry.online!),
+                              )
+                            : FilmCard(
+                                item: entry.local!,
+                                store: store,
+                                reason: picks
+                                    .firstWhere(
+                                      (pick) => pick.item.id == entry.local!.id,
+                                      orElse: () => FilmPick(entry.local!, 0, ''),
+                                    )
+                                    .reason,
+                                onOpen: () => widget.onOpen(entry.local!),
+                                onPlay: () => widget.onPlay(entry.local!),
+                              );
+                      },
                     ),
                 ],
               ),

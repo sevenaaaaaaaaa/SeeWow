@@ -5,8 +5,12 @@ import '../design/cinema_widgets.dart';
 import '../design/liquid_glass.dart';
 import '../design/pressable.dart';
 import '../design/tokens.dart';
+import '../design/waterfall.dart';
 import '../domain/catalog_category.dart';
 import '../domain/media_item.dart';
+import 'home_view.dart' show OnlineFilmCard;
+import '../sources/online_feed.dart';
+import '../sources/online_vod_service.dart';
 
 /// A dedicated short-drama surface: vertical cards, whole series first, and a
 /// queue that keeps playing after the current episode ends.
@@ -20,6 +24,8 @@ class ShortDramaView extends StatelessWidget {
     required this.onPlayQueue,
     this.onSources,
     this.onOnline,
+    this.feed,
+    this.onOpenOnline,
   });
 
   final LibraryStore store;
@@ -31,10 +37,28 @@ class ShortDramaView extends StatelessWidget {
   /// 打开「在线源」里的短剧分类：采集站自带短剧专栏，比本地片源更快有货。
   final VoidCallback? onOnline;
 
+  /// 在线短剧内容墙；null 时本页只显示本地短剧。
+  final OnlineFeedController? feed;
+
+  /// 点开在线短剧：由壳层弹出作品详情。
+  final void Function(OnlineSearchHit hit)? onOpenOnline;
+
   @override
   Widget build(BuildContext context) {
+    final feed = this.feed;
     final seasons = _group(store.items);
-    return ListView(
+    final dramaHits = [...?feed?.feed?.dramaPicks];
+    final localNames = {
+      for (final season in seasons)
+        season.title.trim(),
+    };
+    // 在线短剧与本地同名的不重复上墙。
+    dramaHits.removeWhere(
+      (hit) => localNames.contains(hit.item.name.trim()),
+    );
+    return ListenableBuilder(
+      listenable: Listenable.merge([feed]),
+      builder: (context, _) => ListView(
       // Same gutter as the library and the home feed: one number per
       // breakpoint, not one per screen.
       padding: EdgeInsets.fromLTRB(
@@ -107,7 +131,33 @@ class ShortDramaView extends StatelessWidget {
               );
             },
           ),
+        // 在线短剧瀑布流：与本地同名去重后整面上墙，短剧入口里在线与本地
+        // 同屏可见，而不是藏在在线源页的搜索框后面。
+        if (dramaHits.isNotEmpty && onOpenOnline != null) ...[
+          const SizedBox(height: 36),
+          SectionTitle(
+            '在线短剧',
+            subtitle: '采集站短剧分类 · 与本地同名去重 · 本机排序，不外发浏览数据',
+            action: feed == null
+                ? null
+                : TextButton(
+                    onPressed: () => feed.refresh(force: true),
+                    child: Text(
+                      feed.state == OnlineFeedState.loading ? '刷新中…' : '换一批 →',
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 16),
+          WowWaterfall(
+            itemCount: dramaHits.length,
+            itemBuilder: (context, n, cellWidth) => OnlineFilmCard(
+              hit: dramaHits[n],
+              onOpen: () => onOpenOnline!(dramaHits[n]),
+            ),
+          ),
+        ],
       ],
+    ),
     );
   }
 

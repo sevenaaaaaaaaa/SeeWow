@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seewow/agent/agent_controller.dart';
 import 'package:seewow/data/library_store.dart';
 import 'package:seewow/data/online_source_store.dart';
+import 'package:seewow/domain/library_intelligence.dart';
+import 'package:seewow/domain/media_item.dart';
 import 'package:seewow/domain/online_source.dart';
 import 'package:seewow/sources/cms_vod_client.dart';
 import 'package:seewow/sources/online_feed.dart';
@@ -57,6 +59,7 @@ class _FakeClient implements OnlineCmsClient {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  _mixerTests();
 
   group('agentSignals', () {
     test('从最近任务提炼类型词与点名的片名', () {
@@ -220,5 +223,53 @@ void main() {
       expect(controller.feed!.keywords, contains('科幻'));
       expect(site.id, isNotEmpty);
     });
+  });
+}
+
+void _mixerTests() {
+  FilmPick pick(String title) => FilmPick(
+    MediaItem(
+      id: 'local-$title',
+      sourceId: 's',
+      kind: MediaKind.movie,
+      title: title,
+      locator: '/tmp/$title.mkv',
+    ),
+    10,
+    '口味',
+  );
+
+  test('混排：在线有地板分，本地长尾压不住在线头部', () {
+    final wall = mixWall(
+      [for (var n = 0; n < 10; n++) pick('本地$n')],
+      [_hit('在线甲'), _hit('在线乙')],
+      libraryTitles: {},
+    );
+    // 在线头部（16+8=24）应排在本地头部（20）之前。
+    expect(wall.first.name, '在线甲');
+    // 在线条目没有被本地长尾挤光：墙里至少 2 条在线。
+    expect(wall.where((e) => e.isOnline).length, 2);
+  });
+
+  test('混排：片库已有同名的在线条目出局', () {
+    final wall = mixWall(
+      [pick('地球大炮')],
+      [_hit('地球大炮'), _hit('云海漂流')],
+      libraryTitles: {'地球大炮'},
+    );
+    expect(wall.where((e) => e.isOnline).map((e) => e.name), ['云海漂流']);
+  });
+
+  test('混排：limit 截断且按分排序', () {
+    final wall = mixWall(
+      [for (var n = 0; n < 30; n++) pick('本地$n')],
+      [for (var n = 0; n < 30; n++) _hit('在线$n')],
+      libraryTitles: {},
+      limit: 20,
+    );
+    expect(wall, hasLength(20));
+    for (var n = 1; n < wall.length; n++) {
+      expect(wall[n - 1].score >= wall[n].score, isTrue);
+    }
   });
 }
