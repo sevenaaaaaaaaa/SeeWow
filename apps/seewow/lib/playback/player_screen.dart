@@ -250,15 +250,32 @@ class _PlayerScreenState extends State<PlayerScreen>
       _focus.requestFocus();
       try {
         if (PlaybackWindow.desktop) {
-          await _window.begin(
-            enterFullscreen:
-                _prefs.fullscreen &&
-                !widget.isLive &&
-                widget.item.kind != MediaKind.audio,
-          );
+          final wantsFullscreen =
+              _prefs.fullscreen &&
+              !widget.isLive &&
+              widget.item.kind != MediaKind.audio;
+          if (wantsFullscreen) {
+            // 自动全屏必须等视频输出建好：media_kit 的 TextureHW 在 worker
+            // 线程创建 mpv 渲染上下文，主线程同时做全屏过渡（setStyleMask
+            // → FlutterView setFrameSize）会让两边竞态，mpv 的配置缓存
+            // 断言直接 abort（2026-11-29 崩溃日志）。宽度事件 = 输出就绪。
+            if (_player.state.width == null) {
+              await _player.stream.width.first.timeout(
+                const Duration(seconds: 3),
+                onTimeout: () => null,
+              );
+            }
+          }
+          await _window.begin(enterFullscreen: wantsFullscreen);
         } else if (_prefs.fullscreen &&
             !widget.isLive &&
             widget.item.kind != MediaKind.audio) {
+          if (_player.state.width == null) {
+            await _player.stream.width.first.timeout(
+              const Duration(seconds: 3),
+              onTimeout: () => null,
+            );
+          }
           await _toggleFullscreen();
         }
         await _configureBackground();
