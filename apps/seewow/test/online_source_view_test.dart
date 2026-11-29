@@ -36,11 +36,11 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('在线源'), findsOneWidget);
-    expect(
-      find.textContaining('${seedOnlineSites.length}  SITES'),
-      findsOneWidget,
-    );
+    // 页头已收缩：模式切换与搜索框在，眉题 / 大标题 / SITES 计数不再占屏。
+    expect(find.text('片名搜索'), findsOneWidget);
+    expect(find.text('短剧'), findsOneWidget);
+    expect(find.text('在线源'), findsNothing);
+    expect(find.textContaining('SITES'), findsNothing);
     expect(find.textContaining('只走纯 HTTP 接口'), findsOneWidget);
     expect(
       find.textContaining('问一遍已启用的 ${seedOnlineSites.length} 个采集站'),

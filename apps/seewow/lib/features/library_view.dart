@@ -11,7 +11,10 @@ import '../domain/library_intelligence.dart';
 import '../domain/catalog_category.dart';
 import '../domain/media_item.dart';
 import 'batch_scrape_view.dart';
+import 'home_view.dart' show OnlineFilmCard;
 import 'metadata_language_batch.dart';
+import '../sources/online_feed.dart';
+import '../sources/online_vod_service.dart';
 
 class LibraryView extends StatefulWidget {
   const LibraryView({
@@ -27,6 +30,8 @@ class LibraryView extends StatefulWidget {
     this.downloads,
     this.onPlay,
     this.onFrames,
+    this.feed,
+    this.onOpenOnline,
   });
   final LibraryStore store;
   final ValueChanged<MediaItem> onOpen;
@@ -43,6 +48,12 @@ class LibraryView extends StatefulWidget {
 
   /// Optional: when present, a selection can be cached to disk in one go.
   final DownloadManager? downloads;
+
+  /// 在线源内容墙；null 时「在线源」筛选位不出现。
+  final OnlineFeedController? feed;
+
+  /// 点开在线条目：由壳层弹出作品详情。
+  final void Function(OnlineSearchHit hit)? onOpenOnline;
   final String initialText;
   final FilmCollection? collection;
   final MediaKind? initialKind;
@@ -59,6 +70,7 @@ class _LibraryViewState extends State<LibraryView> {
   late WatchFilter _watch;
   LibrarySort _sort = LibrarySort.recent;
   bool _list = false, _selecting = false, _audit = false, _offline = false;
+  bool _online = false;
   final Set<String> _selected = {};
   @override
   void initState() {
@@ -264,6 +276,19 @@ class _LibraryViewState extends State<LibraryView> {
                                     setState(() => _offline = !_offline),
                               ),
                             ],
+                            if (widget.feed != null &&
+                                widget.onOpenOnline != null) ...[
+                              const SizedBox(width: 6),
+                              _chip(
+                                label: '在线源',
+                                icon: Icons.travel_explore_rounded,
+                                selected: _online,
+                                onTap: () {
+                                  setState(() => _online = !_online);
+                                  if (_online) widget.feed!.refresh();
+                                },
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -395,7 +420,17 @@ class _LibraryViewState extends State<LibraryView> {
                   ),
                 ),
               ),
-              if (items.isEmpty && store.scanning)
+              if (_online)
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(pad, 0, pad, 24),
+                  sliver: SliverToBoxAdapter(
+                    child: _OnlineWall(
+                      feed: widget.feed!,
+                      onOpen: widget.onOpenOnline!,
+                    ),
+                  ),
+                )
+              else if (items.isEmpty && store.scanning)
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(pad, 0, pad, 24),
                   sliver: LibrarySkeleton(columns: columns),
@@ -912,5 +947,107 @@ class CollectionsView extends StatelessWidget {
         ],
       ),
     ),
+  );
+}
+
+/// 媒体库里的在线源内容墙：与本地网格同列宽，入口在筛选条的「在线源」。
+/// 加载、空站、失败都如实说，不假装有内容。
+class _OnlineWall extends StatelessWidget {
+  const _OnlineWall({required this.feed, required this.onOpen});
+
+  final OnlineFeedController feed;
+  final void Function(OnlineSearchHit hit) onOpen;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: feed,
+    builder: (context, _) {
+      final data = feed.feed;
+      final hits = [...?data?.picks, ...?data?.dramaPicks];
+      final header = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 4),
+          SectionTitle(
+            '在线源',
+            subtitle: feed.state == OnlineFeedState.ready && data != null
+                ? '按「${data.keywords.join(' / ')}」从 ${data.siteCount} 个采集站挑的 · 本机排序'
+                : '根据口味、观看记录与 Agent 需求，在已导入的采集站里挑选',
+            action: TextButton(
+              onPressed: () => feed.refresh(force: true),
+              child: Text(
+                feed.state == OnlineFeedState.loading ? '刷新中…' : '换一批 →',
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+      );
+      if (feed.state == OnlineFeedState.loading && hits.isEmpty) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            header,
+            SizedBox(
+              height: 120,
+              child: Center(
+                child: Text(
+                  '正在按你的口味翻采集站的分类…',
+                  style: TextStyle(fontSize: 12, color: WowColors.muted),
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+      if (hits.isEmpty) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            header,
+            CinemaPanel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    feed.state == OnlineFeedState.failed
+                        ? '这轮没拿到在线内容：站点可能全部超时或没有命中分类。'
+                        : '还没有可展示的在线内容。先在「在线源」确认站点已启用。',
+                    style: WowType.body(12.5, color: WowColors.muted),
+                  ),
+                  const SizedBox(height: 10),
+                  GlassButton(
+                    label: '再试一次',
+                    icon: Icons.refresh_rounded,
+                    onTap: () => feed.refresh(force: true),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          header,
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 4,
+              childAspectRatio: 160 / 310,
+              crossAxisSpacing: 16,
+              mainAxisSpacing: 16,
+            ),
+            itemCount: hits.length,
+            itemBuilder: (context, n) => OnlineFilmCard(
+              hit: hits[n],
+              onOpen: () => onOpen(hits[n]),
+            ),
+          ),
+        ],
+      );
+    },
   );
 }

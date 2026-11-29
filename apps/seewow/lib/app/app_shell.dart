@@ -28,6 +28,12 @@ import '../features/home_view.dart';
 import '../features/frame_bookmarks_view.dart';
 import '../features/library_view.dart';
 import '../features/live_view.dart';
+import '../playback/line_quality.dart';
+import '../playback/work_launcher.dart';
+import '../sources/online_feed.dart';
+import '../sources/online_vod_service.dart';
+import '../sources/work_aggregator.dart';
+import '../features/work_detail_view.dart';
 import '../features/settings_view.dart';
 import '../features/short_drama_view.dart';
 import '../features/online_source_view.dart';
@@ -172,6 +178,7 @@ class _ShellRemoteLibrary implements RemoteLibraryHost {
 class _AppShellState extends State<AppShell> {
   Section _section = Section.home;
   late AgentController _agent;
+  OnlineFeedController? _onlineFeed;
   FilmCollection? _collection;
   WatchFilter _watch = WatchFilter.all;
   MediaKind? _kind;
@@ -221,6 +228,12 @@ class _AppShellState extends State<AppShell> {
     _agent.load().catchError((Object e) {
       debugPrint('Agent history unavailable');
     });
+    _onlineFeed = OnlineFeedController(
+      widget.online,
+      _store,
+      _agent,
+    );
+    _onlineFeed!.refresh();
     _wireShake();
     WidgetsBinding.instance.addPostFrameCallback((_) => _launch());
   }
@@ -299,8 +312,41 @@ class _AppShellState extends State<AppShell> {
     _accel?.cancel();
     if (_windowShake != null) windowManager.removeListener(_windowShake!);
     _shaker.dispose();
+    _onlineFeed?.dispose();
     _agent.dispose();
     super.dispose();
+  }
+
+  /// 从首页/媒体库货架点开在线条目：把同名片名的候选合并成一个作品，
+  /// 弹作品详情选线路。与在线源页的打开方式保持一致。
+  void _openOnlineHit(OnlineSearchHit hit) {
+    final feed = _onlineFeed?.feed;
+    final pool = [
+      if (feed != null) ...feed.picks,
+      if (feed != null) ...feed.dramaPicks,
+    ];
+    final key = WorkAggregator.normalizeTitle(hit.item.name);
+    final same = pool
+        .where((h) => WorkAggregator.normalizeTitle(h.item.name) == key)
+        .toList();
+    if (same.isEmpty) same.add(hit);
+    final works = WorkAggregator().group(same, local: _store.items);
+    if (works.isEmpty) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) => WorkDetailView(
+        work: works.first,
+        launcher: WorkLauncher(
+          probe: const HttpLineProbe(),
+          memory: LineMemory.shared,
+        ),
+        onPlay: (item) {
+          Navigator.of(dialogContext).pop();
+          _playLive(item, live: false);
+        },
+      ),
+    );
   }
 
   void _select(Section s) => setState(() {
@@ -337,10 +383,14 @@ class _AppShellState extends State<AppShell> {
       _section = Section.home;
       _collection = null;
       _agent = AgentController(_store);
+      // 换空间就是换了一份口味与历史：在线内容墙跟着空间重建。
+      _onlineFeed?.dispose();
+      _onlineFeed = OnlineFeedController(widget.online, _store, _agent);
     });
     _agent.load().catchError((Object error) {
       debugPrint('Agent history unavailable');
     });
+    _onlineFeed?.refresh();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(_inSpace ? '已进入解耦空间' : '已回到主空间'),
@@ -1294,6 +1344,8 @@ class _AppShellState extends State<AppShell> {
       onLongPull: _inSpace ? null : _enterSpace,
       onInteract: _shakeGate.markInteraction,
       onSamples: _loadSamples,
+      feed: _onlineFeed,
+      onOpenOnline: _openOnlineHit,
     ),
     Section.library => LibraryView(
       key: ValueKey(_libraryKey),
@@ -1308,6 +1360,8 @@ class _AppShellState extends State<AppShell> {
       onInteract: _shakeGate.markInteraction,
       downloads: _downloads,
       onFrames: _openFrames,
+      feed: _onlineFeed,
+      onOpenOnline: _openOnlineHit,
     ),
     Section.collections => CollectionsView(
       store: _store,

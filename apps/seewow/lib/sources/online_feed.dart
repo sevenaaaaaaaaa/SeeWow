@@ -1,0 +1,319 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../agent/agent_controller.dart';
+import '../data/library_store.dart';
+import '../data/online_source_store.dart';
+import '../domain/media_item.dart';
+import 'online_vod_service.dart';
+import 'work_aggregator.dart';
+
+/// 千人千面的在线源内容墙。
+///
+/// 数据来自用户已导入的采集站（分类浏览是纯 HTTP 直连）；排序信号全部
+/// 在本机：口味偏好、观看历史与喜欢、不感兴趣，以及 Agent 最近任务里
+/// 说出的类型词与片名。不把任何浏览数据发给第三方——发出的只有原本
+/// 就会发给这些采集站的分类请求。
+///
+/// 在线源是「资源展示位置」的一部分：这份 feed 被「为你放映」「媒体库」
+/// 当作货架内容消费，而不是被隔离在在线源页里等人来搜。
+class OnlineFeed {
+  const OnlineFeed({
+    required this.picks,
+    required this.dramaPicks,
+    required this.keywords,
+    required this.siteCount,
+    this.failures = const {},
+  });
+
+  /// 综合口味排序后的在线推荐。
+  final List<OnlineSearchHit> picks;
+
+  /// 在线短剧货架（用户明确点过「短剧」这条线，保留独立货架）。
+  final List<OnlineSearchHit> dramaPicks;
+
+  /// 本次用了哪些信号词。展示在货架副标题里，排序对用户可解释。
+  final List<String> keywords;
+
+  final int siteCount;
+  final Map<String, String> failures;
+
+  bool get isEmpty => picks.isEmpty && dramaPicks.isEmpty;
+}
+
+/// 从 Agent 最近任务提炼在线浏览信号。只认类型词与明确点出的片名，
+/// 不把整句口语当关键词去撞采集站。
+List<OnlineFeedSignal> agentSignals(List<AgentRun> runs, {int max = 3}) {
+  const lexicon = [
+    '科幻', '喜剧', '动作', '爱情', '悬疑', '惊悚', '动画', '纪录片',
+    '战争', '奇幻', '剧情', '犯罪', '冒险', '恐怖', '家庭', '历史',
+    '古装', '武侠', '灾难', '西部', '音乐', '短剧',
+  ];
+  final found = <String>[];
+  final titles = <String>[];
+  for (final run in runs) {
+    final prompt = run.prompt;
+    for (final genre in lexicon) {
+      if (prompt.contains(genre) && found.length < max) {
+        found.add(genre);
+      }
+    }
+    for (final match in RegExp(r'[《「]([^《」]{2,24})[》」]').allMatches(prompt)) {
+      final title = match.group(1)?.trim();
+      if (title != null && title.isNotEmpty) titles.add(title);
+    }
+  }
+  return [
+    for (final genre in found) OnlineFeedSignal(genre, isTitle: false),
+    for (final title in titles.take(max)) OnlineFeedSignal(title, isTitle: true),
+  ];
+}
+
+class OnlineFeedSignal {
+  const OnlineFeedSignal(this.word, {required this.isTitle});
+  final String word;
+  final bool isTitle;
+}
+
+/// 纯排序逻辑，方便单测：给信号与候选，出排好序、去过重的货架。
+class OnlineFeedEngine {
+  /// 浏览用关键词：Agent 里说过的类型优先，其次口味偏好，最后兜底短剧。
+  List<String> keywords(Set<String> tasteGenres, List<OnlineFeedSignal> signals) {
+    final ordered = <String>[];
+    for (final signal in signals) {
+      if (!signal.isTitle && !ordered.contains(signal.word)) {
+        ordered.add(signal.word);
+      }
+    }
+    for (final genre in tasteGenres) {
+      if (!ordered.contains(genre)) ordered.add(genre);
+    }
+    if (!ordered.contains('短剧')) ordered.add('短剧');
+    return ordered.take(4).toList();
+  }
+
+  /// 排序信号：
+  /// - 分类命中口味 / Agent 类型词：+4
+  /// - 片名含 Agent 点过的片名：+3（想看的续集或同系列）
+  /// - 片名与看过的片名同根（去季集噪声后互相包含）：+2.5
+  /// - 片名含口味类型词：每命中 +0.5
+  /// - 片库已有同名片：−6（在家看的不推在线版）
+  /// - 不感兴趣的同名片：−12
+  List<OnlineSearchHit> rank(
+    Iterable<OnlineSearchHit> hits, {
+    required Set<String> preferredGenres,
+    required Set<String> watchedTitles,
+    required Set<String> dislikedTitles,
+    required Set<String> libraryTitles,
+    required List<OnlineFeedSignal> signals,
+    int limit = 18,
+  }) {
+    final scored = <(OnlineSearchHit, double)>[];
+    for (final hit in hits) {
+      final name = WorkAggregator.normalizeTitle(hit.item.name);
+      if (name.isEmpty) continue;
+      var score = 0.0;
+      final category = WorkAggregator.normalizeTitle(hit.category);
+      for (final genre in preferredGenres) {
+        if (category.contains(WorkAggregator.normalizeTitle(genre))) {
+          score += 4;
+          break;
+        }
+      }
+      for (final signal in signals) {
+        if (signal.isTitle && name.contains(WorkAggregator.normalizeTitle(signal.word))) {
+          score += 3;
+        }
+      }
+      for (final watched in watchedTitles) {
+        if (watched.isEmpty) continue;
+        if (name.contains(watched) || watched.contains(name)) score += 2.5;
+      }
+      for (final genre in preferredGenres) {
+        if (name.contains(WorkAggregator.normalizeTitle(genre))) score += 0.5;
+      }
+      if (dislikedTitles.contains(name)) score -= 12;
+      if (libraryTitles.contains(name)) score -= 6;
+      scored.add((hit, score));
+    }
+    scored.sort((a, b) {
+      final order = b.$2.compareTo(a.$2);
+      if (order != 0) return order;
+      final ay = int.tryParse(a.$1.item.year) ?? 0;
+      final by = int.tryParse(b.$1.item.year) ?? 0;
+      return by.compareTo(ay);
+    });
+    final seen = <String>{};
+    final picks = <OnlineSearchHit>[];
+    for (final (hit, _) in scored) {
+      final key =
+          '${WorkAggregator.normalizeTitle(hit.item.name)}|${hit.item.year}';
+      if (!seen.add(key)) continue;
+      picks.add(hit);
+      if (picks.length >= limit) break;
+    }
+    return picks;
+  }
+}
+
+enum OnlineFeedState { idle, loading, ready, failed }
+
+/// 控制器：把两个 store 与 Agent 记录的信号接进引擎，带 TTL 缓存。
+/// 首页与媒体库只读 [state] / [feed]，需要换内容时调 [refresh]。
+class OnlineFeedController extends ChangeNotifier {
+  OnlineFeedController(
+    this._online,
+    this._library,
+    this._agent, {
+    OnlineVodService? service,
+    this.ttl = const Duration(minutes: 30),
+  }) : _service = service ?? OnlineVodService() {
+    _online.addListener(_scheduleRefresh);
+  }
+
+  final OnlineSourceStore _online;
+  final LibraryStore _library;
+  final AgentController _agent;
+  final OnlineVodService _service;
+  final Duration ttl;
+  OnlineFeedState _state = OnlineFeedState.idle;
+  OnlineFeed? _feed;
+  DateTime _refreshedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _disposed = false;
+  Timer? _debounce;
+  int _generation = 0;
+
+  OnlineFeedState get state => _state;
+  OnlineFeed? get feed => _feed;
+
+  /// 站点被启用/停用后稍等片刻再刷新，连点几下不会并发刷四遍。
+  void _scheduleRefresh() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(seconds: 2), () {
+      if (_state == OnlineFeedState.ready ||
+          _state == OnlineFeedState.failed) {
+        refresh(force: true);
+      }
+    });
+  }
+
+  Future<void> refresh({bool force = false}) async {
+    if (_disposed) return;
+    final fresh = DateTime.now().difference(_refreshedAt) < ttl;
+    if (!force && fresh && _state == OnlineFeedState.ready) return;
+    final sites = _online.enabledSites;
+    if (sites.isEmpty) {
+      _state = OnlineFeedState.idle;
+      _feed = null;
+      notifyListeners();
+      return;
+    }
+    final generation = ++_generation;
+    _state = OnlineFeedState.loading;
+    notifyListeners();
+
+    final engine = OnlineFeedEngine();
+    final taste = _library.taste;
+    final signals = agentSignals(_agent.runs);
+    final keywords = engine.keywords(taste.genres.toSet(), signals);
+    final watchedTitles = {
+      // 看过（有真实进度或最近播过）与喜欢的片名都算「兴趣根」：
+      // 续集、同系列、同名改编更容易命中。
+      for (final item in _library.items)
+        if (item.position > 30 ||
+            item.isFavorite ||
+            taste.lastPlayed.containsKey(item.id))
+          WorkAggregator.normalizeTitle(item.showTitle ?? item.title),
+    }..removeWhere((name) => name.isEmpty);
+    final dislikedTitles = {
+      for (final id in taste.dislikedIds)
+        WorkAggregator.normalizeTitle(_library.byId(id)?.showTitle ?? _library.byId(id)?.title ?? ''),
+    }..removeWhere((name) => name.isEmpty);
+    final libraryTitles = {
+      for (final item in _library.items)
+        WorkAggregator.normalizeTitle(item.showTitle ?? item.title),
+    }..removeWhere((name) => name.isEmpty);
+
+    final picks = <OnlineSearchHit>[];
+    final drama = <OnlineSearchHit>[];
+    final failures = <String, String>{};
+    try {
+      // 前 3 个关键词逐类浏览（口味类型），最后一个固定问短剧分类。
+      final browseKeywords = keywords.take(3).toList();
+      for (final keyword in browseKeywords) {
+        final outcome = await _service.browse(sites, categoryKeyword: keyword);
+        picks.addAll(outcome.hits);
+        failures.addAll(outcome.failures);
+        if (_disposed || generation != _generation) return;
+      }
+      final dramaOutcome = await _service.browse(sites, categoryKeyword: '短剧');
+      drama.addAll(dramaOutcome.hits);
+      failures.addAll(dramaOutcome.failures);
+
+      final rankedPicks = engine.rank(
+        picks,
+        preferredGenres: taste.genres.toSet(),
+        watchedTitles: watchedTitles,
+        dislikedTitles: dislikedTitles,
+        libraryTitles: libraryTitles,
+        signals: signals,
+        limit: 18,
+      );
+      final rankedDrama = engine.rank(
+        drama,
+        preferredGenres: taste.genres.toSet(),
+        watchedTitles: watchedTitles,
+        dislikedTitles: dislikedTitles,
+        libraryTitles: libraryTitles,
+        signals: signals,
+        limit: 12,
+      );
+      // 短剧不重复占综合货架的坑。
+      final dramaNames = {
+        for (final hit in rankedDrama)
+          WorkAggregator.normalizeTitle(hit.item.name),
+      };
+      final dedupPicks = [
+        for (final hit in rankedPicks)
+          if (!dramaNames.contains(WorkAggregator.normalizeTitle(hit.item.name)))
+            hit,
+      ];
+      if (generation != _generation || _disposed) return;
+      _feed = OnlineFeed(
+        picks: dedupPicks,
+        dramaPicks: rankedDrama,
+        keywords: keywords,
+        siteCount: sites.length,
+        failures: failures,
+      );
+      _state = _feed!.isEmpty
+          ? OnlineFeedState.failed
+          : OnlineFeedState.ready;
+      _refreshedAt = DateTime.now();
+    } catch (_) {
+      if (generation != _generation || _disposed) return;
+      // 网络全挂时保留上一份内容；第一次就挂则如实报失败。
+      if (_feed == null) _state = OnlineFeedState.failed;
+    }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _debounce?.cancel();
+    _online.removeListener(_scheduleRefresh);
+    super.dispose();
+  }
+}
+
+/// 给控制器用的条目名（详情/播放入口由调用方自己组装 MediaItem）。
+extension OnlineFeedItemLookup on LibraryStore {
+  MediaItem? byId(String id) {
+    for (final item in items) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+}

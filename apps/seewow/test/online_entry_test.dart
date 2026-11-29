@@ -55,13 +55,13 @@ void main() {
     await tester.tap(seat);
     await tester.pumpAndSettle();
 
-    // 进来就是可搜的页面：站点数、搜索模式、空态说明。
-    expect(
-      find.textContaining('${seedOnlineSites.length}  SITES'),
-      findsOneWidget,
-      reason: '标题下要写清楚内置了几个站',
-    );
+    // 进来就是可搜的页面：搜索模式与空态说明在。站数不再印在页头
+    // （首页「在线采集站」直达条与「站点与导入」里都有），页头只留
+    // 模式切换与搜索，不再用大标题占首屏。
     expect(find.text('片名搜索'), findsOneWidget);
+    // 「短剧」在模式 chip 与导航席各出现一次。
+    expect(find.text('短剧'), findsAtLeastNWidgets(1));
+    expect(find.textContaining('SITES'), findsNothing);
     expect(find.textContaining('问一遍已启用的'), findsOneWidget);
   });
 }

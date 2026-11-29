@@ -8,6 +8,8 @@ import '../design/skin.dart';
 import '../domain/catalog_category.dart';
 import '../domain/collection_engine.dart';
 import '../domain/media_item.dart';
+import '../sources/online_feed.dart';
+import '../sources/online_vod_service.dart';
 
 class HomeView extends StatefulWidget {
   const HomeView({
@@ -23,6 +25,8 @@ class HomeView extends StatefulWidget {
     this.onLongPull,
     this.onInteract,
     this.onSamples,
+    this.feed,
+    this.onOpenOnline,
   });
   final LibraryStore store;
   final ValueChanged<MediaItem> onOpen, onPlay;
@@ -39,6 +43,12 @@ class HomeView extends StatefulWidget {
 
   /// Loads the built-in public-domain starter library.
   final VoidCallback? onSamples;
+
+  /// 在线源千人千面内容墙；null 表示不显示在线货架。
+  final OnlineFeedController? feed;
+
+  /// 点开在线条目：由壳层弹出作品详情（选线路后起播）。
+  final void Function(OnlineSearchHit hit)? onOpenOnline;
   @override
   State<HomeView> createState() => _HomeViewState();
 }
@@ -127,12 +137,56 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
+  /// 在线货架：与本地货架同一张海报尺寸，卡片右上角带「在线」角标。
+  Widget _onlineShelf(
+    BuildContext context,
+    String title,
+    String subtitle,
+    List<OnlineSearchHit> hits,
+  ) {
+    final feed = widget.feed;
+    if (hits.isEmpty || feed == null || widget.onOpenOnline == null) {
+      return const SizedBox.shrink();
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 30),
+        SectionTitle(
+          title,
+          subtitle: subtitle,
+          action: TextButton(
+            onPressed: () => feed.refresh(force: true),
+            child: Text(feed.state == OnlineFeedState.loading ? '刷新中…' : '换一批 →'),
+          ),
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: 310,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: hits.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 16),
+            itemBuilder: (_, n) => SizedBox(
+              width: 160,
+              child: OnlineFilmCard(
+                hit: hits[n],
+                onOpen: () => widget.onOpenOnline!(hits[n]),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.store,
+    listenable: Listenable.merge([widget.store, widget.feed]),
     builder: (context, _) {
       final store = widget.store;
       final picks = store.recommendations(limit: 12);
+      final onlineFeed = widget.feed?.feed;
       final featured =
           picks.firstOrNull?.item ??
           store.movies.firstOrNull ??
@@ -574,6 +628,21 @@ class _HomeViewState extends State<HomeView> {
                     _shelf('纪录片', '纪实、自然与人文片单', documentaries),
                   if (shortDramas.isNotEmpty)
                     _shelf('短剧', '单集 20 分钟内 · 竖屏短剧优先', shortDramas),
+                  if (onlineFeed != null && onlineFeed.picks.isNotEmpty)
+                    _onlineShelf(
+                      context,
+                      '在线为你放映',
+                      '按「${onlineFeed.keywords.join(' / ')}」'
+                      '从 ${onlineFeed.siteCount} 个采集站挑的 · 本机排序，不外发浏览数据',
+                      onlineFeed.picks,
+                    ),
+                  if (onlineFeed != null && onlineFeed.dramaPicks.isNotEmpty)
+                    _onlineShelf(
+                      context,
+                      '在线短剧',
+                      '采集站短剧分类 · 与综合货架去重',
+                      onlineFeed.dramaPicks,
+                    ),
                   for (final shelf in _autoShelves(store))
                     _shelf(shelf.title, shelf.subtitle, shelf.items),
                   const SizedBox(height: 30),
@@ -677,8 +746,7 @@ class _HomeViewState extends State<HomeView> {
 ///
 /// 内置源包随包发之后，入口原本只挂在底部第五席的「更多」弹层里，用户点两次
 /// 才挖得到，界面看上去和一个空应用没有区别。这条把它摆到首屏。
-class _OnlineSourcesBand extends StatelessWidget {
-  const _OnlineSourcesBand({required this.count, required this.onTap});
+class _OnlineSourcesBand extends StatelessWidget {  const _OnlineSourcesBand({required this.count, required this.onTap});
 
   final int count;
   final VoidCallback onTap;
@@ -734,4 +802,107 @@ class _OnlineSourcesBand extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// 在线条目的海报卡：与本地 FilmCard 同占位（160 宽、310 高货架），
+/// 让在线内容混排进首页电视墙时不换气质。封面走采集站 URL，失败回退图标。
+class OnlineFilmCard extends StatelessWidget {
+  const OnlineFilmCard({super.key, required this.hit, required this.onOpen});
+
+  final OnlineSearchHit hit;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final item = hit.item;
+    return Material(
+      color: WowColors.panel,
+      borderRadius: BorderRadius.circular(WowSkin.I.spec.posterRadius),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onOpen,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (item.pic.isNotEmpty)
+                    Image.network(
+                      item.pic,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const ColoredBox(
+                        color: Color(0xFF101314),
+                        child: Center(
+                          child: Icon(
+                            Icons.movie_outlined,
+                            size: 30,
+                            color: Colors.white24,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    const ColoredBox(
+                      color: Color(0xFF101314),
+                      child: Center(
+                        child: Icon(
+                          Icons.movie_outlined,
+                          size: 30,
+                          color: Colors.white24,
+                        ),
+                      ),
+                    ),
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Text(
+                        '在线',
+                        style: TextStyle(fontSize: 9, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 7, 8, 0),
+              child: Text(
+                item.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 3, 8, 6),
+              child: Text(
+                [
+                  if (item.year.isNotEmpty) item.year,
+                  if (hit.category.isNotEmpty) hit.category,
+                  hit.site.name,
+                ].take(3).join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10, color: WowColors.muted),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

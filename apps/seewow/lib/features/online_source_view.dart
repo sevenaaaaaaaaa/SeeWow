@@ -476,98 +476,9 @@ class _OnlineSourceViewState extends State<OnlineSourceView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 4,
-                height: 4,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: WowColors.accent.withValues(alpha: 0.9),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Text(
-                  _mode == _Mode.drama
-                      ? 'SHORT DRAMA ONLINE'
-                      : 'ONLINE SOURCES',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: WowType.monoLabel(
-                    8.5,
-                    color: WowColors.fade(0.34),
-                    spacing: 2.4,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              // 手机上顶栏已经写着「在线源」，页面里再放一个 34px 的同名
-              // 大标题就是重复：占掉 60px，还把搜索框挤到键盘后面。
-              if (!wide)
-                Text(
-                  '${store.enabledSites.length.toString().padLeft(2, '0')}  SITES',
-                  style: WowType.monoLabel(
-                    9,
-                    color: WowColors.fade(0.42),
-                    spacing: 1.8,
-                  ),
-                ),
-              if (!wide) const SizedBox(width: 10),
-              if (wide) ...[
-                _SearchField(controller: _search, onSubmit: _run, busy: _busy),
-                const SizedBox(width: 10),
-              ],
-              _iconButton(Icons.tune_rounded, _openSites, tip: '站点与导入'),
-            ],
-          ),
-          if (wide) ...[
-            const SizedBox(height: 18),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  '在线源',
-                  style: WowType.display(
-                    46,
-                    FontWeight.w400,
-                    spacing: -1.2,
-                    height: 1.0,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Flexible(
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(
-                      '${store.enabledSites.length.toString().padLeft(2, '0')}  SITES',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: WowType.monoLabel(
-                        8.5,
-                        color: WowColors.fade(0.3),
-                        spacing: 2.2,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-          SizedBox(height: wide ? 18 : 12),
-          // 手机上搜索框单独占一行、按 44 的高度给足点击面积；挤在标题右边
-          // 只能塞下 168px，提示语被截掉，看上去就像一个空胶囊。
-          if (!wide) ...[
-            _SearchField(
-              controller: _search,
-              onSubmit: _run,
-              busy: _busy,
-              expanded: true,
-            ),
-            const SizedBox(height: 12),
-          ],
-          Container(height: 1, color: WowColors.fade(0.07)),
-          const SizedBox(height: 10),
+          // 页头只留两行：模式切换 + 搜索。原先的眉题、46px 大标题与
+          // SITES 计数占掉首屏三分之一，信息量却为零——顶栏已经写着
+          // 「在线源」，站数在站点管理里本来就有；搜索也不再出现两个框。
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -584,6 +495,21 @@ class _OnlineSourceViewState extends State<OnlineSourceView> {
                     spacing: 1,
                   ),
                 ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _SearchField(
+                  controller: _search,
+                  onSubmit: _run,
+                  busy: _busy,
+                  expanded: true,
+                ),
+              ),
+              const SizedBox(width: 10),
+              _iconButton(Icons.tune_rounded, _openSites, tip: '站点与导入'),
             ],
           ),
           const SizedBox(height: 12),
