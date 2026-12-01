@@ -26,6 +26,8 @@ class VideoLook {
     this.flicker = 0,
     this.weave = 0,
     this.bloom = 0,
+    this.skyCool = 0,
+    this.groundWarm = 0,
   });
 
   final String id;
@@ -46,13 +48,21 @@ class VideoLook {
   final double weave;
   final double bloom;
 
+  /// 位置感知分区调色：上三分之一天空区偏冷、下三分之一地面区偏暖。
+  /// 只按位置，不识别内容——「人脸 / 头发 / 天气」级别的内容感知需要
+  /// 视觉分割模型，见「诚实边界」。
+  final double skyCool;
+  final double groundWarm;
+
   bool get touchesPixels =>
       scanlines > 0 ||
       grain > 0 ||
       vignette > 0 ||
       flicker > 0 ||
       weave > 0 ||
-      bloom > 0;
+      bloom > 0 ||
+      skyCool > 0 ||
+      groundWarm > 0;
 
   static VideoLook byId(String? id) =>
       presets.where((look) => look.id == id).firstOrNull ?? native;
@@ -235,6 +245,18 @@ class VideoLook {
       ),
       vignette: .22,
       grain: .02,
+    ),
+    VideoLook(
+      id: 'refined',
+      label: '精修',
+      blurb: '位置感知分区：上三分之一偏冷（天空 / 远景）、下三分之一偏暖'
+          '（地面 / 近景），中心清晰四周压暗——按位置不按内容',
+      icon: Icons.tonality_rounded,
+      matrix: grade(contrast: 1.06, sat: 1.08),
+      skyCool: .30,
+      groundWarm: .26,
+      vignette: .16,
+      bloom: .06,
     ),
   ];
 
@@ -515,6 +537,35 @@ class LookPainter extends CustomPainter {
           stops: const [.55, 1],
         ).createShader(rect);
       canvas.drawRect(rect, shade);
+    }
+
+    // 位置感知分区：上三分之一轻冷（天空 / 远景透气），下三分之一轻暖
+    // （地面 / 近景落色）。softLight 很温和，位置错觉远比逐像素处理便宜。
+    if (look.skyCool > 0) {
+      final sky = Paint()
+        ..blendMode = BlendMode.softLight
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.center,
+          colors: [
+            const Color(0xFF9FC6E8).withValues(alpha: look.skyCool * .8),
+            Colors.white.withValues(alpha: 0),
+          ],
+        ).createShader(rect);
+      canvas.drawRect(rect, sky);
+    }
+    if (look.groundWarm > 0) {
+      final ground = Paint()
+        ..blendMode = BlendMode.softLight
+        ..shader = LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.center,
+          colors: [
+            const Color(0xFFE0A278).withValues(alpha: look.groundWarm * .8),
+            Colors.white.withValues(alpha: 0),
+          ],
+        ).createShader(rect);
+      canvas.drawRect(rect, ground);
     }
 
     if (look.flicker > 0) {

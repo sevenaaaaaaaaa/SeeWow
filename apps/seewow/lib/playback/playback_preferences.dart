@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../sources/native_bridge.dart';
+import 'audio_enhancement.dart';
 import 'sensitive_content.dart';
 import 'video_look.dart';
 
@@ -17,6 +18,13 @@ class PlaybackPreferences extends ChangeNotifier {
 
   /// The picture look last chosen on the console, as a [VideoLook] id.
   String look = VideoLook.native.id;
+
+  /// 音效 / 音调 / 画质增强（见 audio_enhancement.dart），跨重启记忆。
+  EqPreset eq = EqPreset.off;
+  int semitones = 0;
+  ScaleQuality scale = ScaleQuality.standard;
+  Sharpen sharpen = Sharpen.off;
+  Deband deband = Deband.off;
   static const key = 'playback.preferences';
   Future<void> load() async {
     try {
@@ -34,6 +42,23 @@ class PlaybackPreferences extends ChangeNotifier {
       sensitiveEndpoint = j['sensitiveEndpoint'] as String? ?? '';
       sensitiveScan = j['sensitiveScan'] == true;
       look = VideoLook.byId(j['look'] as String?).id;
+      eq = EqPreset.values
+          .where((v) => v.name == j['eq'])
+          .firstOrNull ??
+          EqPreset.off;
+      semitones = (j['semitones'] as num? ?? 0).clamp(-6, 6).toInt();
+      scale = ScaleQuality.values
+          .where((v) => v.name == j['scale'])
+          .firstOrNull ??
+          ScaleQuality.standard;
+      sharpen = Sharpen.values
+          .where((v) => v.name == j['sharpen'])
+          .firstOrNull ??
+          Sharpen.off;
+      deband = Deband.values
+          .where((v) => v.name == j['deband'])
+          .firstOrNull ??
+          Deband.off;
       if (sensitiveScan) {
         try {
           SensitiveContentClient.validateEndpoint(sensitiveEndpoint);
@@ -60,6 +85,11 @@ class PlaybackPreferences extends ChangeNotifier {
     'sensitiveScan': sensitiveScan,
     'sensitiveEndpoint': sensitiveEndpoint.trim(),
     'look': look,
+    'eq': eq.name,
+    'semitones': semitones,
+    'scale': scale.name,
+    'sharpen': sharpen.name,
+    'deband': deband.name,
   };
 
   /// Remembers a look without touching the other playback switches. The console
@@ -69,6 +99,27 @@ class PlaybackPreferences extends ChangeNotifier {
     final next = VideoLook.byId(id).id;
     if (next == look) return;
     look = next;
+    await _persist();
+  }
+
+  /// 音效 / 音调 / 画质的任一变化：改字段 → 持久化 → 通知控制台应用。
+  Future<void> setEnhancement({
+    EqPreset? eqPreset,
+    int? pitch,
+    ScaleQuality? scaleQuality,
+    Sharpen? sharpenLevel,
+    Deband? debandLevel,
+  }) async {
+    if (eqPreset != null) eq = eqPreset;
+    if (pitch != null) semitones = pitch.clamp(-6, 6);
+    if (scaleQuality != null) scale = scaleQuality;
+    if (sharpenLevel != null) sharpen = sharpenLevel;
+    if (debandLevel != null) deband = debandLevel;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> _persist() async {
     notifyListeners();
     try {
       await NativeBridge.secretWrite(

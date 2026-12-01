@@ -19,6 +19,7 @@ import 'local_stream_proxy.dart';
 import 'frame_bookmarks.dart';
 import 'audio_level.dart';
 import 'audio_privacy.dart';
+import 'audio_enhancement.dart';
 import 'commentary_controller.dart';
 import 'playback_gestures.dart';
 import 'play_pause_orb.dart';
@@ -134,6 +135,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<Duration>? _durSub;
   StreamSubscription<bool>? _playSub;
+  bool _afNeedsApply = true;
   StreamSubscription<bool>? _completedSub;
   bool _completionFired = false;
 
@@ -224,6 +226,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     _playSub = _player.stream.playing.listen((p) {
       if (mounted) setState(() => _playing = p);
       _updateNativePlayback();
+      // 音频参数（采样率）要真正出声才有：第一次出声把移调链补挂上。
+      if (p && _afNeedsApply) {
+        _afNeedsApply = false;
+        _applyEnhancement();
+      }
     });
     _bufferSub = _player.stream.buffering.listen((b) {
       if (mounted) setState(() => _buffering = b);
@@ -1094,9 +1101,220 @@ class _PlayerScreenState extends State<PlayerScreen>
     _ready = true;
     _configureSensitiveScan();
     unawaited(_loadChapters());
+    await _applyEnhancement();
     await _level.enable(_prefs.meter);
     if (_introDone && (_foreground || _backgroundAllowed)) await _player.play();
   }
+
+  /// 把音效（EQ）、音调（移调）与画质增强（缩放核 / 抗带 / 锐化）写进
+  /// mpv。af 依赖采样率——音频真正出声时才有，所以播放事件里还会补一次。
+  /// 增强是加分项：任何一步不可用都静默跳过，绝不打断播放。
+  Future<void> _applyEnhancement() async {
+    if (!mounted || _player.platform is! NativePlayer) return;
+    final native = _player.platform as NativePlayer;
+    try {
+      final scale = scaleValue(_prefs.scale);
+      if (scale != null) await native.setProperty('scale', scale);
+      await native.setProperty('deband', debandValue(_prefs.deband) ?? 'no');
+      await native.setProperty('vf', sharpenVf(_prefs.sharpen) ?? '');
+      int? sampleRate;
+      try {
+        sampleRate = int.tryParse(
+          await native.getProperty('audio-params/samplerate'),
+        );
+      } catch (_) {}
+      await native.setProperty(
+        'af',
+        buildAf(_prefs.eq, _prefs.semitones, sampleRate),
+      );
+      _afNeedsApply = sampleRate == null && _prefs.semitones != 0;
+    } catch (_) {}
+  }
+
+  /// 音效与画质面板：EQ 预设、音调移调、超分增强（缩放核 / 抗带 / 锐化）。
+  /// 模型级超分与按内容逐区调色不在本轮（见「诚实边界」），面板里如实说明。
+  Future<void> _showEnhancementSheet() => showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (sheetContext) => ListenableBuilder(
+      listenable: _prefs,
+      builder: (sheetContext, _) {
+        final prefs = PlaybackPreferences.I;
+        Widget section(String label, List<Widget> children) => Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: WowType.monoLabel(
+                  8.5,
+                  color: WowColors.fade(0.4),
+                  spacing: 2,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(spacing: 8, runSpacing: 8, children: children),
+            ],
+          ),
+        );
+        Widget chip(
+          String label,
+          bool selected,
+          VoidCallback onTap,
+        ) => ActionChip(
+          label: Text(label, style: const TextStyle(fontSize: 12)),
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          backgroundColor: selected
+              ? WowColors.accent.withValues(alpha: 0.16)
+              : WowColors.fade(0.05),
+          side: BorderSide(
+            color: selected
+                ? WowColors.accent.withValues(alpha: 0.45)
+                : WowColors.fade(0.08),
+          ),
+          onPressed: onTap,
+        );
+        return SafeArea(
+          child: Container(
+            margin: const EdgeInsets.all(14),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+            constraints: const BoxConstraints(maxWidth: 560),
+            decoration: BoxDecoration(
+              color: WowColors.panel,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: WowColors.line),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '音效与画质',
+                      style: WowType.display(18, FontWeight.w600, spacing: -.3),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: '关闭',
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                section('音效', [
+                  for (final preset in EqPreset.values)
+                    chip(
+                      preset.label,
+                      prefs.eq == preset,
+                      () async {
+                        await prefs.setEnhancement(eqPreset: preset);
+                        await _applyEnhancement();
+                      },
+                    ),
+                ]),
+                section('音调', [
+                  SizedBox(
+                    width: 460,
+                    child: Row(
+                      children: [
+                        const Icon(Icons.music_note_rounded, size: 16),
+                        Expanded(
+                          child: Slider(
+                            value: prefs.semitones.toDouble(),
+                            min: -6,
+                            max: 6,
+                            divisions: 12,
+                            label: '${prefs.semitones > 0 ? '+' : ''}'
+                                '${prefs.semitones} 半音',
+                            onChanged: (v) async {
+                              await prefs.setEnhancement(pitch: v.round());
+                              await _applyEnhancement();
+                            },
+                          ),
+                        ),
+                        SizedBox(
+                          width: 62,
+                          child: Text(
+                            prefs.semitones == 0
+                                ? '原调'
+                                : '${prefs.semitones > 0 ? '+' : ''}'
+                                '${prefs.semitones} 半音',
+                            style: WowType.monoLabel(10),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '复位',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () async {
+                            await prefs.setEnhancement(pitch: 0);
+                            await _applyEnhancement();
+                          },
+                          icon: const Icon(Icons.restart_alt, size: 18),
+                        ),
+                      ],
+                    ),
+                  ),
+                ]),
+                section('画质增强', [
+                  chip(
+                    '高细节缩放',
+                    prefs.scale == ScaleQuality.high,
+                    () async {
+                      await prefs.setEnhancement(
+                        scaleQuality:
+                            prefs.scale == ScaleQuality.high
+                                ? ScaleQuality.standard
+                                : ScaleQuality.high,
+                      );
+                      await _applyEnhancement();
+                    },
+                  ),
+                  chip(
+                    '抗带状 · ${prefs.deband.label}',
+                    prefs.deband == Deband.on,
+                    () async {
+                      await prefs.setEnhancement(
+                        debandLevel:
+                            prefs.deband == Deband.on
+                                ? Deband.off
+                                : Deband.on,
+                      );
+                      await _applyEnhancement();
+                    },
+                  ),
+                  for (final level in Sharpen.values)
+                    chip(
+                      level == Sharpen.off ? '锐化关闭' : level.label,
+                      prefs.sharpen == level,
+                      () async {
+                        await prefs.setEnhancement(sharpenLevel: level);
+                        await _applyEnhancement();
+                      },
+                    ),
+                ]),
+                Text(
+                  '锐化与高质量缩放把模糊收边、放大更实；模型级超分'
+                  '（Anime4K / FSRCNNX）后续以可下载着色器提供，本轮不冒充。'
+                  '按内容（人脸 / 头发 / 天气）逐区调色需要视觉分割模型，'
+                  '见「诚实边界」。',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    height: 1.6,
+                    color: WowColors.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
 
   void _scheduleHide() {
     if (Platform.environment['SEEWOW_KEEP_CONTROLS'] == '1') return;
@@ -2079,6 +2297,28 @@ class _PlayerScreenState extends State<PlayerScreen>
               ],
             ),
             if (!widget.isLive) ...[const SizedBox(height: 6), _scrubber()],
+            // 音量条与进度条等宽：挤在传输行的 104px 胶囊调起来太细，
+            // 拉成整行之后和进度条同一操作尺度。
+            if (!widget.isLive) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  _tool(
+                    _muted
+                        ? Icons.volume_off_rounded
+                        : Icons.volume_up_rounded,
+                    _toggleMute,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _VolumeBar(
+                      value: _volume,
+                      onChanged: _changeVolume,
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 8),
             Row(
               children: [
@@ -2094,23 +2334,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                   _tool(Icons.replay_10_rounded, () => _seekBy(-10)),
                   const SizedBox(width: 2),
                   _tool(Icons.forward_30_rounded, () => _seekBy(30)),
-                ],
-                if (!compact) ...[
-                  const SizedBox(width: 14),
-                  _tool(
-                    _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                    _toggleMute,
-                  ),
-                  const SizedBox(width: 6),
-                  SizedBox(
-                    width: 104,
-                    child: _VolumeBar(
-                      value: _volume,
-                      onChanged: (v) {
-                        _changeVolume(v);
-                      },
-                    ),
-                  ),
                 ],
                 const Spacer(),
                 _lookChip(look, compact: compact),
@@ -2132,7 +2355,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                         PopupMenuItem(value: rate, child: Text('${rate}x')),
                     ],
                   ),
-                ],
+                  _tool(Icons.graphic_eq_rounded, _showEnhancementSheet),
+                ] else
+                  _tool(Icons.graphic_eq_rounded, _showEnhancementSheet),
                 _tool(Icons.picture_in_picture_alt_rounded, _miniPlayer),
                 _tool(
                   (_mobileFullscreen || _window.fullscreen)

@@ -6,7 +6,7 @@ void main() {
   test('the console offers every look with a distinct id', () {
     // 14 = 原色 + 十三款画风。数字变了是因为这次真的加了六款（冷白、粉白、
     // 国漫、日漫、美漫、今敏），不是把断言放宽。
-    expect(VideoLook.presets.length, 14);
+    expect(VideoLook.presets.length, 15);
     final ids = VideoLook.presets.map((look) => look.id).toSet();
     expect(ids.length, VideoLook.presets.length);
     for (final look in VideoLook.presets) {
