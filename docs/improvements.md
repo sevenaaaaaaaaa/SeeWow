@@ -53,6 +53,8 @@
 | 7 | 2026-11-25 | 「上滑调节音量和明亮度没有做」 | P1 | 左半边上滑调亮度、右半边调音量（上滑为加）；竖向滑动不跳进度；HUD 显示百分比；锁定不响应；测试能被改坏；analyze 0 error / 0 warning；全量绿 | 不改系统亮度、不引入亮度插件；不改音量的敏感内容与耳机规则；不动横向 seek / 长按倍速 / 双击静音 | done | 4 条手势测试；551 passed / 2 skipped |
 | 8 | 2026-11-25 | 「怎么实现画中画和后台播放，现在我测试 iOS 端没办法实现」 | P1 | 真机上点 PiP 能起小窗；失败时 Console 有可定位日志；模拟器构建通过 | 不改 Android/桌面实现；不改 Dart 侧交接协议；不引入新依赖 | doing（待真机确认） | `AppDelegate.swift:125/154/181/213`；`flutter build ios --simulator` EXIT=0 |
 | 9 | 2026-11-25 | 「lut 中增加冷白、粉白、国漫风、日漫风、美漫风、今敏风」 | P1 | 六款画风出现在画风条里；矩阵合法、互不重复、各自行为符合定义；测试能被改坏；全量绿 | 不改既有八款；不引入 3D LUT 文件或新依赖 | done | look-2026-11-25-sheet.png；7 tests；559 passed / 2 skipped |
+| 10 | 2026-12-09 | 「补桌面交互基础件」（复盘桌面 P1 清单） | P1 | 七条各有单测或可复跑判据；`flutter analyze` 0 error/warning；全量测试绿 | 不动 iOS/触屏手势语义；不改播放内核；不动版本号与发布链 | done（窗口记忆与右键菜单未在真机/真窗口上跑过） | 13 项新测试；653 passed / 2 skipped |
+| 11 | 2026-12-10 | 「结构上为打磨减负」（复盘：播放器 2700 行、每次进度更新重建整棵树） | P1 | 位置跳动不再重建整棵播放器树；`player_screen.dart` 拆成按职责分的 part；`flutter analyze` 0 error/warning；全量测试绿 | 不改播放内核与 mpv 属性；不动触屏语义；不动版本号与发布链 | done（未在真窗口里跑过） | `player_screen.dart` 2740 → 996 行；2 项新测试；655 passed / 2 skipped |
 
 ## 逐条记录
 
@@ -244,3 +246,40 @@
   - 既有 `test/video_look_test.dart` 的「八款」断言改成 14 —— 这次真的加了六款，属行为变更，不是放宽断言。
   - 全量：一次整跑在 +558 处并发卡死（日志 100 秒零增长，第 2 次撞到同一个点），分两批得 537 passed / 2 skipped / 0 failed（其余文件，3 分 29 秒）+ 22 passed（`custom_metadata*` 两个文件单独跑，14 秒）= **559 passed / 2 skipped / 0 failed**。
 - **未做**：国漫/日漫/美漫/今敏是「颜色 + 叠层」的分级，做不出真动画的描边与色块化；今敏那款取的是他常见的洋红/高对比色彩气质，不是对某一部片的逐帧匹配。
+
+### 10. 桌面交互基础件（P1，done）
+
+- **复述**：复盘列出的桌面 P1 七条——打字触发播放器快捷键、小映 Esc 按不动、Esc/⌘K/⌘1–5 要先点页面、滚轮滚不动横向行、播放器点击习惯不对、窗口位置尺寸不记忆、全应用没有右键菜单——一次补齐。
+- **判据**：每条都有可复跑判据（单测或明确的交互断言）；`flutter analyze` 0 error / 0 warning；`flutter test --concurrency=1` 全绿。
+- **不做清单**：不改触屏手势语义（双击仍是取消静音、上下滑仍是亮度/音量）；不改播放内核与 mpv 属性；不动版本号、发布链与 CI。
+- **定级理由**：交互缺陷、可回退、桌面用户每次都碰到 → P1；每条一次验证即可。
+- **侦查（A 级）**：播放器 `Focus.onKeyEvent`（`player_screen.dart:1508`）没有焦点检查；`watch_ai_view.dart:339` 写成 `() => widget.onCollapse ?? …`（只取回调不调用）；壳层与 `EscapeToPop` 都靠子树里的焦点才收键；`lib/` 里零处 `PointerScrollEvent`；`PlaybackGestures` 单击等 300ms、双击绑的是取消静音；macOS `MainFlutterWindow.swift` 每次启动 `setFrame` 居中且 `isRestorable = false`，Windows/Linux 固定 1280×720；`FilmCard` 只有右上角「⋯」，没有副键入口。
+- **方案**：全部做成可单测的小基础件，页面只包一层——`design/desktop_input.dart`（焦点守卫 + `WheelToHorizontal`）、`design/context_menu.dart`（`WowContextMenu` / `showWowContextMenu`）、`app/window_state.dart`（`WindowGeometry` 纯逻辑 + `WindowState` 控制器），再把播放器手势按指针类型分开。
+- **执行**：
+  - 焦点守卫：`textInputHasFocus()`，播放器按键处理第一行就返回 ignored；顺带补 `F` 全屏。
+  - 滚轮横滑：向 `PointerSignalResolver` 登记，只有真能横向滚时才抢事件，滚到头留给外层页面；鼠标一格按 96px，触控板原样。接到首页「继续你的故事」、片库筛选条、直播两处、片源分类、Agent 结果、详情相关推荐。
+  - 播放器：鼠标单击立刻响应、双击全屏、滚轮调音量、鼠标竖拖不再调亮度/音量；触屏路径一行未改。
+  - Esc：修掉小映的回调 bug；`EscapeToPop` 与壳层快捷键各自补 autofocus 的 `Focus`——**必须挂在 `CallbackShortcuts` 里面**（键事件从焦点向上冒泡，放外面收不到，第一次就写反了，测试抓到）。
+  - 窗口记忆：启动时落回上次矩形，移动/缩放防抖 400ms 落盘；全屏、置顶小窗、最小化时不记；旧坐标不在任何屏幕可见区时只留尺寸居中。
+  - 右键菜单：`FilmCard` 的副键菜单与「⋯」同一组动作（播放/详情/待看/喜欢/已看/不感兴趣）。
+- **验证（实跑）**：`flutter analyze` 109 issues / 0 error / 0 warning（105 基线 + 4 条新文件的 material 弃用提示）；新增 4 个测试文件 13 项全过；全量 `flutter test --concurrency=1` **653 passed / 2 skipped / 0 failed**（基线 640 + 13）。
+- **未做 / 未验**：窗口记忆与右键菜单只过了单测与静态检查，**没有在真窗口里跑过**（多显示器拔插后的落位、macOS 宿主异步居中与我们的落位谁先谁后，都只是按代码推断）；在线卡片（`OnlineFilmCard`）没有右键菜单，也没有补悬停效果；macOS 菜单栏模板与「偏好设置 ⌘,」未接；触屏长按没有接菜单。
+- **顺手修掉的噪声**：`dart format`（本机 3.50）会把 13 个文件整文件重排，CI 用的是 3.47.9 且不检查格式——已回退，只保留 173 行语义改动。
+
+### 11. 结构上为打磨减负（P1，done）
+
+- **复述**：复盘第二节第 4 条——`player_screen.dart` 已经 2700 行，每次播放进度更新都会重建整个播放器，打磨成本越来越高。要在结构上把这个负担减掉。
+- **判据**：① 位置跳动不再触发整屏 `setState`；② `player_screen.dart` 按职责拆开，主文件降到 1000 行以内；③ `flutter analyze` 0 error / 0 warning；④ 全量测试绿。
+- **不做清单**：不改播放内核与 mpv 属性；不改触屏手势语义；不动版本号、发布链与 CI；不做「顺手重构」式的行为改动。
+- **定级理由**：可回退、纯结构与重建范围调整，但每次打磨都要付代价 → P1；一次验证即可。
+- **侦查（A 级）**：`player_screen.dart` 2740 行；`_posSub` 每来一次位置就 `setState`（:198），而 `build` 里 `PlaybackGestures(position: _position)` 包着 `Video`——位置每跳一次，视频那一层跟着重建；界面里真正读位置的只有四处（进度轨、两处时间读数、拖动预览）。
+- **方案**：
+  - 重建范围：位置改走 `ValueNotifier`，只有听它的四处重建；`PlaybackGestures` 增 `positionListenable`，按下时才读最新值，位置跳动不再重建这一层。
+  - 文件拆分：A. `part` + 扩展方法（同一 library，成员体一字不动）—— **选它**；B. mixin（字段得跟着搬，`setState` 的受保护成员规则要逐个 `on` 串起来）；C. 拆成独立 library 的子部件（要传几十个字段，风险最大）。
+- **执行**：
+  - `_positionNotifier`：位置监听只更新字段与通知器，不再 `setState`；进度轨、两处时间读数、拖动预览各自包 `ValueListenableBuilder`；手势层改读通知器。
+  - 拆成四个 part：`player_screen_platform.dart`（后台/画中画/全屏/小窗/音频路由/敏感扫描，258 行）、`player_screen_audio.dart`（音量/解说/译配/音效增强，377 行）、`player_screen_content.dart`（AB 循环/精彩帧/陪看/字幕/画风/胶片轨，344 行）、`player_screen_chrome.dart`（界面层与两个小组件，789 行）；主文件 2740 → **996 行**。
+  - 拆分是脚本做的，搬之前校验「搬走的块按原顺序拼回去 == 原文」，并检查块尾没有吞进下一个成员的 `@override`（第一版正是吞了，才报 `expected_class_member`）。
+  - 扩展里不能直接调 `setState`（State 的受保护成员，会报 warning、CI 会拦），统一走类里的 `_setState` 入口；全文件没有 `StatefulBuilder`，43 处 `setState` 都是本状态的调用，逐处核对过。
+- **验证（实跑）**：`flutter analyze` 110 issues / 0 error / 0 warning（105 基线 + 5 条新文件的 material 弃用提示）；新增 `test/playback_position_notifier_test.dart` 2 项通过（给陈旧 `position` 时以通知器为准；不给通知器时行为不变）；全量 `flutter test --concurrency=1` **655 passed / 2 skipped / 0 failed**（上一轮 653 + 2）。
+- **未做 / 未验**：**没有在真窗口里跑过**——「位置跳动不再重建整棵树」是按代码结构与单测推断的，没有实测帧率或重建次数；播放器的其余状态（播放/暂停、缓冲、时长）仍然走 `setState` 重建整屏，只是它们变化得少；`player_console.dart` / `film_rail.dart` 内部没有再往下拆。

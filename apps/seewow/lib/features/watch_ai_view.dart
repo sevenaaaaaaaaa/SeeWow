@@ -335,8 +335,16 @@ class _WatchCompanionPanelState extends State<WatchCompanionPanel> {
       // companion panel, not the player behind it. The player still owns Esc
       // when the panel is closed.
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            widget.onCollapse ?? Navigator.of(context).maybePop(),
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          // 浮窗形态下由外面收窗口；原来这里只把回调取出来、没有调用它，
+          // 按钮写着「收起（Esc）」却按不动。
+          final collapse = widget.onCollapse;
+          if (collapse != null) {
+            collapse();
+            return;
+          }
+          Navigator.of(context).maybePop();
+        },
       },
       child: Padding(
         padding: EdgeInsets.fromLTRB(

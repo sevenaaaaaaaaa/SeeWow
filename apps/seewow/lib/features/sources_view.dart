@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
+import '../design/desktop_input.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -230,6 +232,7 @@ class _ProviderPickerState extends State<_ProviderPicker> {
             const SizedBox(height: 12),
             SizedBox(
               height: 44,
+              child: WheelToHorizontal(
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 children: [
@@ -251,6 +254,7 @@ class _ProviderPickerState extends State<_ProviderPicker> {
                       ),
                     ),
                 ],
+              ),
               ),
             ),
             const SizedBox(height: 10),

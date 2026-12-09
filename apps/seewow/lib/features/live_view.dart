@@ -5,6 +5,8 @@ import 'subscription_dialog.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../design/desktop_input.dart';
+
 import '../data/iptv_store.dart';
 import '../design/liquid_glass.dart';
 import '../design/pressable.dart';
@@ -148,6 +150,7 @@ class _LiveViewState extends State<LiveView> {
                 Expanded(
                   child: SizedBox(
                     height: 44,
+                    child: WheelToHorizontal(
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: store.playlists.length,
@@ -161,6 +164,7 @@ class _LiveViewState extends State<LiveView> {
                           onRemove: () => store.removePlaylist(p),
                         );
                       },
+                    ),
                     ),
                   ),
                 )
@@ -189,11 +193,13 @@ class _LiveViewState extends State<LiveView> {
                             const SizedBox(height: 16),
                             SizedBox(
                               height: 92,
+                              child: WheelToHorizontal(
                               child: ListView.separated(
                                 scrollDirection: Axis.horizontal,
                                 itemCount: onAir.length,
                                 separatorBuilder: (_, _) => const SizedBox(width: 12),
                                 itemBuilder: (context, i) => _OnAirCard(entry: onAir[i], onTap: () => _play(onAir[i].channel)),
+                              ),
                               ),
                             ),
                             const SizedBox(height: 26),

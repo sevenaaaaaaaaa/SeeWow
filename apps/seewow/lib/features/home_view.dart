@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../design/desktop_input.dart';
+
 import '../data/library_store.dart';
 import '../design/cinema_widgets.dart';
 import '../design/liquid_glass.dart';
@@ -446,6 +448,7 @@ class _HomeViewState extends State<HomeView> {
                                 2,
                               ) *
                               70,
+                      child: WheelToHorizontal(
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: store.continueWatching.length,
@@ -529,6 +532,7 @@ class _HomeViewState extends State<HomeView> {
                             ),
                           );
                         },
+                      ),
                       ),
                     ),
                   ],

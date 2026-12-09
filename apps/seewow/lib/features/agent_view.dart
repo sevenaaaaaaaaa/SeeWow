@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+
+import '../design/desktop_input.dart';
 import 'package:flutter/services.dart';
 
 import '../agent/agent_controller.dart';
@@ -420,6 +422,7 @@ class _RunCard extends StatelessWidget {
             const SizedBox(height: 12),
             SizedBox(
               height: 274,
+              child: WheelToHorizontal(
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: items.length,
@@ -433,6 +436,7 @@ class _RunCard extends StatelessWidget {
                     onOpen: () => onOpen(items[n]),
                   ),
                 ),
+              ),
               ),
             ),
           ],

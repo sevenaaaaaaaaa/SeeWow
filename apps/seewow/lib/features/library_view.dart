@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../design/desktop_input.dart';
+
 import '../data/library_store.dart';
 import '../downloads/download_manager.dart';
 import '../design/cinema_widgets.dart';
@@ -229,6 +231,7 @@ class _LibraryViewState extends State<LibraryView> {
                       // 三行，把结果压到半屏以下，现在收进「筛选」面板。
                       SizedBox(
                         height: 34,
+                        child: WheelToHorizontal(
                         child: ListView(
                           scrollDirection: Axis.horizontal,
                           children: [
@@ -291,6 +294,7 @@ class _LibraryViewState extends State<LibraryView> {
                               ),
                             ],
                           ],
+                        ),
                         ),
                       ),
                       if (_category == CatalogCategory.shortDrama)

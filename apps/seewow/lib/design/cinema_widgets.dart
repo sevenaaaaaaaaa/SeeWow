@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../data/library_store.dart';
 import '../domain/media_item.dart';
+import 'context_menu.dart';
 import 'liquid_glass.dart';
 import 'artwork.dart';
 import 'tokens.dart';
@@ -386,13 +387,55 @@ class _CardPlayButton extends StatelessWidget {
 
 class _FilmCardState extends State<FilmCard> {
   bool _hover = false;
+
+  /// 右键菜单与卡片右上角「⋯」是同一组动作：桌面用户不必去找那个小图标。
+  List<WowMenuEntry> _entries(MediaItem i) {
+    final store = widget.store;
+    final disliked = store.taste.dislikedIds.contains(i.id);
+    return [
+      if (widget.onPlay != null)
+        WowMenuEntry(
+          label: i.progress > 0 && !i.watched ? '继续播放' : '播放',
+          icon: Icons.play_arrow_rounded,
+          onTap: widget.onPlay,
+        ),
+      WowMenuEntry(
+        label: '查看详情',
+        icon: Icons.info_outline_rounded,
+        onTap: widget.onOpen,
+      ),
+      WowMenuEntry(
+        label: store.taste.watchlist.contains(i.id) ? '移出待看' : '加入待看',
+        icon: Icons.bookmark_border_rounded,
+        onTap: () => store.toggleWatchlist(i),
+      ),
+      WowMenuEntry(
+        label: i.isFavorite ? '取消喜欢' : '喜欢 · 更多类似推荐',
+        icon: Icons.favorite_border_rounded,
+        onTap: () => store.setFavorite(i, !i.isFavorite),
+      ),
+      WowMenuEntry(
+        label: i.watched ? '标记为未看' : '标记为已看',
+        icon: Icons.check_circle_outline_rounded,
+        onTap: () => store.markWatched([i], !i.watched),
+      ),
+      WowMenuEntry(
+        label: disliked ? '恢复推荐' : '不感兴趣 · 减少推荐',
+        icon: Icons.block_rounded,
+        onTap: () => store.setDisliked(i, !disliked),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final i = widget.store.current(widget.item);
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: Column(
+      child: WowContextMenu(
+        entries: widget.selectionMode ? const [] : _entries(i),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
@@ -563,6 +606,7 @@ class _FilmCardState extends State<FilmCard> {
               ),
             ),
         ],
+        ),
       ),
     );
   }

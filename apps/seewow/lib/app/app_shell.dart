@@ -766,7 +766,7 @@ class _AppShellState extends State<AppShell> {
       final width = MediaQuery.sizeOf(context).width;
       final sidebar = width >= 1180;
       final rail = width >= 760 && !sidebar;
-      return CallbackShortcuts(
+      return _ShellShortcuts(
         bindings: _shortcuts,
         child: Scaffold(
           backgroundColor: WowColors.ink,
@@ -1496,6 +1496,26 @@ class _AppShellState extends State<AppShell> {
       onOpenFrame: _openFrame,
     ),
   };
+}
+
+/// 壳层快捷键（⌘K / ⌘1–5）。
+///
+/// [CallbackShortcuts] 只有在焦点落在它子树里时才收键，而壳层里没有任何东西
+/// 默认拿焦点——用户得先点一下页面，快捷键才灵。这里补一层 autofocus 的
+/// [Focus]：壳层自己收焦点，页面里更深的输入框仍然优先。
+class _ShellShortcuts extends StatelessWidget {
+  const _ShellShortcuts({required this.bindings, required this.child});
+
+  final Map<ShortcutActivator, VoidCallback> bindings;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: bindings,
+    // autofocus 的 Focus 要在绑定的**里面**：键事件从焦点节点向上冒泡，
+    // 放在外面这层绑定永远收不到。
+    child: Focus(autofocus: true, child: child),
+  );
 }
 
 /// One action offered by the palette.

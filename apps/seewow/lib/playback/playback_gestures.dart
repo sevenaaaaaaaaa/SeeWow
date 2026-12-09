@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -11,6 +12,7 @@ class PlaybackGestures extends StatefulWidget {
     required this.child,
     required this.locked,
     required this.position,
+    this.positionListenable,
     required this.duration,
     required this.onSeek,
     required this.onTap,
@@ -21,10 +23,16 @@ class PlaybackGestures extends StatefulWidget {
     this.onVerticalBegin,
     this.onVerticalUpdate,
     this.onVerticalEnd,
+    this.onDoubleTap,
+    this.onWheel,
   });
   final Widget child;
   final bool locked, seekEnabled;
   final double position, duration;
+
+  /// 当前播放位置。给了它，按下时读的是它的最新值——播放位置跳动就不必
+  /// 重建这一层（原先每跳一次都要连同下面的视频一起重建）。
+  final ValueListenable<double>? positionListenable;
   final ValueChanged<double> onSeek;
   final ValueChanged<double?> onPreview;
   final VoidCallback onTap, onUnmute, onToggleLock;
@@ -34,6 +42,12 @@ class PlaybackGestures extends StatefulWidget {
   final ValueChanged<bool>? onVerticalBegin;
   final void Function(bool left, double fraction)? onVerticalUpdate;
   final VoidCallback? onVerticalEnd;
+
+  /// 鼠标双击。触屏的双击仍然是「取消静音」，两套习惯分开。
+  final VoidCallback? onDoubleTap;
+
+  /// 鼠标滚轮：给竖向的滚动量（向上滚为负）。
+  final ValueChanged<double>? onWheel;
   /// 竖向滑动换算：起点值 + 位移比例，夹在 0–1。上滑为加。
   static double verticalValue(double base, double fraction) =>
       (base + fraction).clamp(0.0, 1.0);
@@ -46,6 +60,7 @@ class _PlaybackGesturesState extends State<PlaybackGestures> {
   final _origins = <int, Offset>{};
   Timer? _hold, _repeat, _tap;
   bool _multi = false, _lockFired = false, _seeking = false, _vertical = false;
+  bool _mouse = false;
   bool _side = false;
   Offset? _start;
   double _base = 0, _preview = 0, _width = 1, _height = 1;
@@ -70,6 +85,7 @@ class _PlaybackGesturesState extends State<PlaybackGestures> {
     }
     _pointers[e.pointer] = e.localPosition;
     _origins[e.pointer] = e.localPosition;
+    _mouse = e.kind == PointerDeviceKind.mouse;
     _cancelHold();
     if (_pointers.length >= 2) {
       _multi = true;
@@ -88,7 +104,7 @@ class _PlaybackGesturesState extends State<PlaybackGestures> {
       return;
     }
     _start = e.localPosition;
-    _base = widget.position;
+    _base = widget.positionListenable?.value ?? widget.position;
     _preview = _base;
     if (widget.locked || !widget.seekEnabled || widget.duration <= 0) return;
     _hold = Timer(const Duration(milliseconds: 500), () {
@@ -133,6 +149,12 @@ class _PlaybackGesturesState extends State<PlaybackGestures> {
       _tap?.cancel();
       _lastTap = null;
       if (delta.dy.abs() > delta.dx.abs()) {
+        if (_mouse) {
+          // 鼠标竖拖不调亮度/音量：那是触屏的手势，桌面上有滚轮和系统亮度，
+          // 拖着画面改音量只会误触。这一下什么都不做。
+          _start = null;
+          return;
+        }
         // 竖直方向先定边：左半边亮度，右半边音量。定了就不再改，
         // 否则手一斜就变成「调音量顺便跳进度」。
         _vertical = true;
@@ -168,6 +190,24 @@ class _PlaybackGesturesState extends State<PlaybackGestures> {
       } else if (_start != null && (e.localPosition - _start!).distance < 16) {
         if (widget.locked) {
           widget.onTap();
+        } else if (_mouse) {
+          // 鼠标单击立刻响应：桌面没有「先等 300ms 看是不是双击」的理由。
+          // 双击时单击已经各触发过一次（控件条显隐各翻一次，净效果不变），
+          // 随后补一次双击动作。
+          _tap?.cancel();
+          final now = DateTime.now();
+          final isDouble =
+              _lastTap != null &&
+              now.difference(_lastTap!).inMilliseconds < 300 &&
+              (e.localPosition - _lastTapPosition!).distance < 40;
+          widget.onTap();
+          if (isDouble) {
+            _lastTap = null;
+            widget.onDoubleTap?.call();
+          } else {
+            _lastTap = now;
+            _lastTapPosition = e.localPosition;
+          }
         } else {
           final now = DateTime.now();
           if (_lastTap != null &&
@@ -208,6 +248,19 @@ class _PlaybackGesturesState extends State<PlaybackGestures> {
     }
   }
 
+  void _signal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final dy = event.scrollDelta.dy;
+    final handler = widget.onWheel;
+    if (dy == 0 || handler == null) return;
+    // 登记给 resolver：只有第一个登记的回调会被调用，画面上的滚轮不会被
+    // 外层别的滚动容器再接一次。
+    GestureBinding.instance.pointerSignalResolver.register(
+      event,
+      (_) => handler(dy),
+    );
+  }
+
   @override
   void dispose() {
     _cancelHold();
@@ -225,6 +278,7 @@ class _PlaybackGesturesState extends State<PlaybackGestures> {
       return SizedBox.expand(
         child: Listener(
           behavior: HitTestBehavior.opaque,
+          onPointerSignal: _signal,
           onPointerDown: _down,
           onPointerMove: _move,
           onPointerUp: (e) => _up(e),

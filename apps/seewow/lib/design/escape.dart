@@ -26,6 +26,9 @@ class EscapeToPop extends StatelessWidget {
       const SingleActivator(LogicalKeyboardKey.escape):
           onEscape ?? () => Navigator.of(context).maybePop(),
     },
-    child: child,
+    // 页面里没有别的东西可聚焦时，Esc 也得灵：路由一上来就把焦点收在这一层。
+    // 这层 Focus 必须挂在 CallbackShortcuts 的**里面**：键事件是从焦点节点
+    // 向上冒泡的，放在外面这层绑定永远收不到。
+    child: Focus(autofocus: true, child: child),
   );
 }

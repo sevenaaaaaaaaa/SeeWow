@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../design/desktop_input.dart';
+
 import '../data/library_store.dart';
 import '../design/cinema_widgets.dart';
 import '../design/escape.dart';
@@ -472,6 +474,7 @@ class DetailView extends StatelessWidget {
                           const SizedBox(height: 18),
                           SizedBox(
                             height: 290,
+                            child: WheelToHorizontal(
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
                               itemCount: related.length,
@@ -498,6 +501,7 @@ class DetailView extends StatelessWidget {
                                     ),
                                   ),
                                 ),
+                              ),
                               ),
                             ),
                           ),
