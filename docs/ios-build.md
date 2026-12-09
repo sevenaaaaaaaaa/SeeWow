@@ -1,7 +1,7 @@
 # iOS / iPadOS 预览包
 
 Bundle ID `com.seewow.seewow`，最低 iOS 15，真机 ARM64，支持 iPhone / iPad。
-代码基线跟随主仓（当前为 1.22.0+35 加 1.22.1 未发版打磨；版本号以 `pubspec.yaml` 为准）。
+代码基线跟随主仓（当前为 `1.22.1+36`；版本号以 `pubspec.yaml` 为准）。
 
 ## 平台适配现状
 
@@ -30,12 +30,12 @@ apps/seewow/tool/build_ios_ipa.sh --no-pub
 
 当前机器中 Apple Development 证书有效且团队匹配，但 Xcode 没有配置开发者账号，也没有本 App 的 provisioning profile。标准开发签名导出因此失败。本包按用户提供的证书和安装工具重签使用；它不是 App Store / TestFlight 包，也不是已签名的直接安装包。
 
-## 验证记录（1.22.1 打磨，2026-11-26）
+## 验证记录（1.22.1+36 发版，2026-12-10）
 
-- `flutter test` 613 项通过 / 2 项按需跳过（新增 5 项 iOS 语音后端通道协议测试）。
-- `flutter analyze` 104 条 info、0 error / 0 warning；剩余全部是 SDK 对 `material.dart` 导入的弃用提示（迁移决策见 [1.22.1](releases/1.22.1.md)）。
-- 真机 ARM64 Release 构建通过并打包 IPA；Mach-O 平台为 IOS，最低系统 15.0。
-- AVSpeechSynthesizer 渲染路径只有模拟器/编译验证，未连接真实 iPhone / iPad：解说音色、文件时长校准与锁屏交互都待真机确认。
+- `flutter test --concurrency=1` **655 项通过 / 2 项按需跳过 / 0 失败**（含 iOS 语音后端、桌面交互与播放器位置局部刷新测试）。
+- `flutter analyze lib test` 108 条 info、0 error / 0 warning；剩余全部是 SDK 对 `material.dart` 导入的弃用提示（迁移决策见 [1.22.1](releases/1.22.1.md)）。
+- 真机 ARM64 Release 构建通过并打包 IPA（`dist/SeeWow-iOS-1.22.1-arm64-unsigned.ipa`，19,410,340 B，sha256 `d410f334601e994e…`，已同步至 iCloud Drive 根目录）；Mach-O 平台为 IOS，最低系统 15.0。
+- AVSpeechSynthesizer 渲染路径、系统画中画与锁屏交互均待真机确认。
 - IPA ZIP 完整性、包目录、设备架构和校验和经过检查。
 
 重生成 iOS 图标：
