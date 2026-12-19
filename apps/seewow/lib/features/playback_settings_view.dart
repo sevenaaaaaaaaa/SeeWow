@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../playback/decoder_config.dart';
 import '../playback/playback_preferences.dart';
 
 Future<void> configurePlayback(BuildContext context) => showDialog<void>(
@@ -19,6 +20,11 @@ class _PlaybackSettingsViewState extends State<PlaybackSettingsView> {
   late bool _fullscreen = _prefs.fullscreen,
       _background = _prefs.background,
       _meter = _prefs.meter;
+  late HwdecMode _hwdec = _prefs.hwdec;
+  late int _decoderThreads = _prefs.decoderThreads;
+  late bool _gpuRender = _prefs.gpuRender;
+  late PerformanceMode _performance = _prefs.performance;
+  late int _audioDelayMs = _prefs.audioDelayMs;
   late bool _sensitiveScan = _prefs.sensitiveScan;
   late final _sensitiveEndpoint = TextEditingController(
     text: _prefs.sensitiveEndpoint,
@@ -39,6 +45,11 @@ class _PlaybackSettingsViewState extends State<PlaybackSettingsView> {
         fullscreen: _fullscreen,
         background: _background,
         meter: _meter,
+        hwdec: _hwdec,
+        decoderThreads: _decoderThreads,
+        gpuRender: _gpuRender,
+        performance: _performance,
+        audioDelayMs: _audioDelayMs,
         sensitiveScan: _sensitiveScan,
         sensitiveEndpoint: _sensitiveEndpoint.text,
       );
@@ -108,7 +119,97 @@ class _PlaybackSettingsViewState extends State<PlaybackSettingsView> {
                   ? null
                   : (v) => setState(() => _meter = v ?? false),
               title: const Text('显示原片音频电平'),
-              subtitle: const Text('通过解码器读取 RMS 响度；不支持的音频输出会显示不可用，不显示随机波形。'),
+              subtitle: const Text(
+                '通过解码器读取 RMS 响度；Windows 集显流畅模式与网络流默认跳过以防止额外占满 CPU。',
+              ),
+            ),
+            const Divider(),
+            const Text(
+              '解码核心与性能优化',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<HwdecMode>(
+              initialValue: _hwdec,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: '硬件解码核心（硬解 / 软解）'),
+              items: [
+                for (final mode in HwdecMode.values)
+                  DropdownMenuItem(value: mode, child: Text(mode.label)),
+              ],
+              onChanged: _busy ? null : (v) => setState(() => _hwdec = v!),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<int>(
+              initialValue: kDecoderThreadOptions.contains(_decoderThreads)
+                  ? _decoderThreads
+                  : 0,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: '解码 CPU 核心 / 线程数'),
+              items: [
+                for (final count in kDecoderThreadOptions)
+                  DropdownMenuItem(
+                    value: count,
+                    child: Text(
+                      count == 0
+                          ? '自动推荐（当前分配 ${DecoderConfig.resolveThreads(0)} 核，为 UI 与音频留余量）'
+                          : '$count 核',
+                    ),
+                  ),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (v) => setState(() => _decoderThreads = v ?? 0),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<PerformanceMode>(
+              initialValue: _performance,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: '界面与渲染性能模式'),
+              items: [
+                for (final mode in PerformanceMode.values)
+                  DropdownMenuItem(value: mode, child: Text(mode.label)),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (v) => setState(() => _performance = v!),
+            ),
+            const SizedBox(height: 6),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _gpuRender,
+              onChanged: _busy
+                  ? null
+                  : (v) => setState(() => _gpuRender = v ?? true),
+              title: const Text('启用 GPU 硬件纹理输出（ANGLE / OpenGL）'),
+              subtitle: const Text(
+                '默认开启；若在极旧核显驱动上黑屏或花屏，可关闭回落到兼容软件纹理（下次打开影片生效）。',
+              ),
+            ),
+            Row(
+              children: [
+                const Text('音画同步偏移'),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Slider(
+                    value: _audioDelayMs.clamp(-500, 500).toDouble(),
+                    min: -500,
+                    max: 500,
+                    divisions: 40,
+                    label: '$_audioDelayMs ms',
+                    onChanged: _busy
+                        ? null
+                        : (v) => setState(() => _audioDelayMs = v.round()),
+                  ),
+                ),
+                SizedBox(
+                  width: 58,
+                  child: Text(
+                    '${_audioDelayMs > 0 ? '+' : ''}$_audioDelayMs ms',
+                    textAlign: TextAlign.right,
+                  ),
+                ),
+              ],
             ),
             const Divider(),
             const Text(

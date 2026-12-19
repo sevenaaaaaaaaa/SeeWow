@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'render_performance.dart';
 import 'skin.dart';
 import 'tokens.dart';
 
@@ -122,7 +123,8 @@ class LiquidGlass extends StatelessWidget {
       0.0,
       1.0,
     );
-    final sigma = highContrast
+    final lite = RenderPerformance.liteVisuals;
+    final sigma = (highContrast || lite)
         ? 0.0
         : (blur ?? (skin.isGlass ? skin.spec.blur : 0)).clamp(0.0, 80.0);
 
@@ -280,7 +282,7 @@ class _GlassEdge extends CustomPainter {
       );
     canvas.drawRRect(RRect.fromRectAndRadius(inner, innerR), shade);
 
-    if (translucent) {
+    if (translucent && !RenderPerformance.liteVisuals) {
       // Internal reflection: a soft band just inside the rim, brightest where
       // light entered.
       final band = Paint()

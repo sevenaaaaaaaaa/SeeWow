@@ -72,7 +72,31 @@ jobs:
         timeout-minutes: 25
         run: flutter test --concurrency=1
 
-      # 公开包按分发规则不带任何内置播放源：站点由用户自己填或导入。
+      # 1) 集成内置在线资源的 macOS 完整版（与 Windows 完整版对应）。
+      #    必须在公开包 prep 之前构建，否则源包已被移出工作区。
+      - name: Prepare version stamp for bundled macOS build
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version: \([0-9][0-9.]*\)+.*/\1/p' pubspec.yaml)"
+          stamp="$(git rev-parse --short HEAD 2>/dev/null || echo nogit) $(date -u +%Y-%m-%dT%H:%M)"
+          mkdir -p build
+          printf '{"SEEWOW_VERSION":"%s","SEEWOW_BUILD_STAMP":"%s"}\n' "$version" "$stamp" > build/bundled_defines.json
+      - name: Build macOS (bundled with online sources)
+        run: flutter build macos --release --dart-define-from-file=build/bundled_defines.json
+      - name: Package bundled macOS build (symlinks preserved)
+        run: |
+          set -euo pipefail
+          app="$(ls -d build/macos/Build/Products/Release/*.app | head -1)"
+          pack="$(find "$app" -path '*flutter_assets/assets/sources/builtin_sources.json' -type f | head -1)"
+          test -n "$pack" || { echo "::error::macOS 完整包缺少内置源包"; exit 1; }
+          ditto -c -k --norsrc --keepParent "$app" build/SeeWow-macos-bundled.zip
+          python3 tool/check_macos_zip.py build/SeeWow-macos-bundled.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SeeWow-macos-bundled
+          path: apps/seewow/build/SeeWow-macos-bundled.zip
+
+      # 2) 公开包按分发规则不带任何内置播放源：站点由用户自己填或导入。
       # 只传 --dart-define 不够（1.21.5 的 APK 里还躺着 3718 字节的源包文件，
       # 站点地址也在 AOT 二进制里）：构建前移走源包与代码种子，构建后验产物。
       - name: Prepare public assets (no built-in sources)
@@ -106,10 +130,36 @@ jobs:
           channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
       - run: flutter pub get
+      # 1) 集成内置在线资源的 Windows 完整版（供本机/私用交付，解决 Windows 之前
+      #    只能拿到 CI 去源包、缺少内置在线站点的问题）。
+      - name: Prepare version stamp for bundled Windows build
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version: \([0-9][0-9.]*\)+.*/\1/p' pubspec.yaml)"
+          stamp="$(git rev-parse --short HEAD 2>/dev/null || echo nogit) $(date -u +%Y-%m-%dT%H:%M)"
+          mkdir -p build
+          printf '{"SEEWOW_VERSION":"%s","SEEWOW_BUILD_STAMP":"%s"}\n' "$version" "$stamp" > build/bundled_defines.json
+      - name: Build Windows (bundled with online sources)
+        run: flutter build windows --release --dart-define-from-file=build/bundled_defines.json
+      - name: Verify bundled Windows build carries online sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          pack="build/windows/x64/runner/Release/data/flutter_assets/assets/sources/builtin_sources.json"
+          test -f "$pack" || { echo "::error::Windows 完整包缺少内置源包 $pack"; exit 1; }
+          rm -rf build/windows-bundled
+          cp -r build/windows/x64/runner/Release build/windows-bundled
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SeeWow-windows-bundled
+          path: apps/seewow/build/windows-bundled/
+      # 2) 公开分发版（无内置源），继续满足 GitHub Release 合规校验。
       - name: Prepare public assets (no built-in sources)
         shell: bash
         run: bash tool/ci_public_build.sh prep
-      - run: flutter build windows --release --dart-define=SEEWOW_NO_BUILTIN_SOURCES=true --dart-define-from-file=build/public_defines.json
+      - name: Build Windows (public no-sources)
+        run: flutter build windows --release --dart-define=SEEWOW_NO_BUILTIN_SOURCES=true --dart-define-from-file=build/public_defines.json
       - name: Verify the artifact carries no sources
         shell: bash
         run: bash tool/ci_public_build.sh verify build/windows/x64/runner/Release
@@ -222,15 +272,23 @@ jobs:
           # SIGPIPE 收场，整步直接失败（v1.21.5 第一次打 tag 就栽在这里）。
           find artifacts -maxdepth 2 -type d | sort
 
-          # 只发公开可分发的包：桌面三端 + Android。iOS 是未签名产物，装不上，
+          # 公开可分发的无源包：桌面三端 + Android。iOS 是未签名产物，装不上，
           # 也不该出现在公开下载里；它留在 Actions artifacts 供自签使用。
+          # 另外附带 macOS / Windows 的内置源完整版（-bundled），供直接下载使用。
           if [ -f artifacts/SeeWow-macos/SeeWow-macos.zip ]; then
             cp artifacts/SeeWow-macos/SeeWow-macos.zip "out/SeeWow-macos-${V}-public-nosources.zip"
             # 复核一次：资产必须仍是「符号链接在、体积正常」的那一份
             python3 apps/seewow/tool/check_macos_zip.py "out/SeeWow-macos-${V}-public-nosources.zip"
           fi
+          if [ -f artifacts/SeeWow-macos-bundled/SeeWow-macos-bundled.zip ]; then
+            cp artifacts/SeeWow-macos-bundled/SeeWow-macos-bundled.zip "out/SeeWow-macos-${V}-bundled.zip"
+            python3 apps/seewow/tool/check_macos_zip.py "out/SeeWow-macos-${V}-bundled.zip"
+          fi
           if [ -d artifacts/SeeWow-windows ]; then
             ( cd artifacts/SeeWow-windows && zip -qry "../../out/SeeWow-windows-${V}-public-nosources.zip" . )
+          fi
+          if [ -d artifacts/SeeWow-windows-bundled ]; then
+            ( cd artifacts/SeeWow-windows-bundled && zip -qry "../../out/SeeWow-windows-${V}-bundled.zip" . )
           fi
           if [ -d artifacts/SeeWow-linux ]; then
             ( cd artifacts/SeeWow-linux && tar -czf "../../out/SeeWow-linux-${V}-public-nosources.tar.gz" . )

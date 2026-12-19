@@ -220,8 +220,112 @@ void main() {
       expect(controller.state, OnlineFeedState.ready);
       expect(controller.feed, isNotNull);
       expect(controller.feed!.picks.single.item.name, '银河漫游');
+      expect(controller.feed!.heroPicks.single.item.name, '银河漫游');
+      expect(controller.feed!.hotPicks.single.item.name, '银河漫游');
+      expect(controller.feed!.topics, isNotEmpty);
       expect(controller.feed!.keywords, contains('科幻'));
       expect(site.id, isNotEmpty);
+    });
+  });
+
+  group('首推与最近热播排序', () {
+    final engine = OnlineFeedEngine();
+
+    OnlineSearchHit richHit(
+      String name, {
+      String site = 's1',
+      String category = '电影',
+      String year = '2026',
+      String pic = 'https://img.test/a.jpg',
+      String remarks = '',
+      String updatedAt = '',
+      String content = '',
+      String score = '',
+    }) => OnlineSearchHit(
+      OnlineSite(id: site, name: '站点$site', api: 'https://$site.test/api'),
+      CmsVodItem(
+        id: '$site-$name',
+        name: name,
+        year: year,
+        pic: pic,
+        remarks: remarks,
+        updatedAt: updatedAt,
+        content: content,
+        score: score,
+      ),
+      category: category,
+    );
+
+    test('跨站去重保留资料更全的条目，并统计不同站点数', () {
+      final result = engine.deduplicateAndScoreSites([
+        richHit('星河战舰', site: 's1', pic: '', content: ''),
+        richHit(
+          '星河战舰',
+          site: 's2',
+          pic: 'https://img.test/star.jpg',
+          content: '<p>跨越星系的硬核科幻史诗巨制。</p>',
+          remarks: 'HD中字',
+        ),
+        richHit('星河战舰', site: 's3', pic: ''),
+      ]);
+      expect(result.catalog, hasLength(1));
+      expect(result.catalog.single.item.pic, 'https://img.test/star.jpg');
+      expect(result.siteCounts['星河战舰'], 3);
+    });
+
+    test('最近热播优先多站热播、近期更新与连载备注', () {
+      final now = DateTime(2026, 12, 16);
+      final hot = engine.rankHot(
+        [
+          richHit('老电影', year: '2018', updatedAt: '2024-01-01', pic: ''),
+          richHit(
+            '正在热播剧',
+            category: '国产剧',
+            year: '2026',
+            updatedAt: '2026-12-15 20:00:00',
+            remarks: '更新至18集',
+          ),
+          richHit('普通新片', year: '2025', updatedAt: '2026-10-01'),
+        ],
+        siteCounts: const {'正在热播剧': 4, '普通新片': 1, '老电影': 1},
+        dislikedTitles: const {},
+        now: now,
+      );
+      expect(hot.first.item.name, '正在热播剧');
+      expect(hot.last.item.name, '老电影');
+    });
+
+    test('首页首推优先有海报与简介的影片，并尽量分散题材', () {
+      final now = DateTime(2026, 12, 16);
+      final heroes = engine.rankHero(
+        [
+          richHit('无图片', pic: '', category: '电影'),
+          richHit(
+            '科幻大片',
+            category: '科幻片',
+            content: '人类首次抵达比邻星的硬核太空冒险故事。',
+            score: '8.8',
+          ),
+          richHit(
+            '悬疑热剧',
+            category: '国产剧',
+            content: '一桩跨越十年的尘封旧案在雨夜重现。',
+          ),
+          richHit(
+            '口碑动漫',
+            category: '国漫',
+            content: '少年踏上星海修仙与守护家园的漫长旅途。',
+          ),
+        ],
+        siteCounts: const {'科幻大片': 3, '悬疑热剧': 2, '口碑动漫': 2},
+        preferredGenres: const {'科幻'},
+        dislikedTitles: const {},
+        libraryTitles: const {},
+        now: now,
+        limit: 3,
+      );
+      expect(heroes.first.item.name, '科幻大片');
+      expect(heroes.map((h) => h.item.name), isNot(contains('无图片')));
     });
   });
 }

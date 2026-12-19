@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../sources/native_bridge.dart';
 import 'audio_enhancement.dart';
+import 'decoder_config.dart';
 import 'sensitive_content.dart';
 import 'video_look.dart';
 
@@ -15,6 +16,13 @@ class PlaybackPreferences extends ChangeNotifier {
   bool fullscreen = true, background = false, meter = true;
   bool sensitiveScan = false;
   String sensitiveEndpoint = '';
+
+  /// 解码核心、线程数、GPU 纹理渲染、渲染性能档位与音画延迟微调（毫秒）。
+  HwdecMode hwdec = HwdecMode.auto;
+  int decoderThreads = 0; // 0 = 自动按 CPU 核心数安全分配
+  bool gpuRender = true;
+  PerformanceMode performance = PerformanceMode.auto;
+  int audioDelayMs = 0;
 
   /// The picture look last chosen on the console, as a [VideoLook] id.
   String look = VideoLook.native.id;
@@ -59,6 +67,17 @@ class PlaybackPreferences extends ChangeNotifier {
           .where((v) => v.name == j['deband'])
           .firstOrNull ??
           Deband.off;
+      hwdec = HwdecMode.values
+          .where((v) => v.name == j['hwdec'])
+          .firstOrNull ??
+          HwdecMode.auto;
+      decoderThreads = (j['decoderThreads'] as num? ?? 0).clamp(0, 32).toInt();
+      gpuRender = j['gpuRender'] != false;
+      performance = PerformanceMode.values
+          .where((v) => v.name == j['performance'])
+          .firstOrNull ??
+          PerformanceMode.auto;
+      audioDelayMs = (j['audioDelayMs'] as num? ?? 0).clamp(-2000, 2000).toInt();
       if (sensitiveScan) {
         try {
           SensitiveContentClient.validateEndpoint(sensitiveEndpoint);
@@ -90,7 +109,29 @@ class PlaybackPreferences extends ChangeNotifier {
     'scale': scale.name,
     'sharpen': sharpen.name,
     'deband': deband.name,
+    'hwdec': hwdec.name,
+    'decoderThreads': decoderThreads,
+    'gpuRender': gpuRender,
+    'performance': performance.name,
+    'audioDelayMs': audioDelayMs,
   };
+
+  /// 更新解码核心 / 线程 / 渲染性能 / 音画同步偏移，立即通知界面并持久化。
+  Future<void> setDecoder({
+    HwdecMode? hwdecMode,
+    int? threads,
+    bool? gpuRendering,
+    PerformanceMode? performanceMode,
+    int? delayMs,
+  }) async {
+    if (hwdecMode != null) hwdec = hwdecMode;
+    if (threads != null) decoderThreads = threads.clamp(0, 32);
+    if (gpuRendering != null) gpuRender = gpuRendering;
+    if (performanceMode != null) performance = performanceMode;
+    if (delayMs != null) audioDelayMs = delayMs.clamp(-2000, 2000);
+    notifyListeners();
+    await _persist();
+  }
 
   /// Remembers a look without touching the other playback switches. The console
   /// calls this the moment a chip is tapped, so the choice survives a restart
@@ -149,10 +190,25 @@ class PlaybackPreferences extends ChangeNotifier {
     required bool meter,
     bool sensitiveScan = false,
     String sensitiveEndpoint = '',
+    HwdecMode? hwdec,
+    int? decoderThreads,
+    bool? gpuRender,
+    PerformanceMode? performance,
+    int? audioDelayMs,
   }) async {
     if (sensitiveScan) {
       SensitiveContentClient.validateEndpoint(sensitiveEndpoint);
     }
+    final nextHwdec = hwdec ?? this.hwdec;
+    final nextThreads = (decoderThreads ?? this.decoderThreads).clamp(0, 32);
+    final nextGpuRender = gpuRender ?? this.gpuRender;
+    final nextPerf = performance ?? this.performance;
+    final nextDelay = (audioDelayMs ?? this.audioDelayMs).clamp(-2000, 2000);
+    this.hwdec = nextHwdec;
+    this.decoderThreads = nextThreads;
+    this.gpuRender = nextGpuRender;
+    this.performance = nextPerf;
+    this.audioDelayMs = nextDelay;
     await NativeBridge.secretWrite(
       key,
       jsonEncode(

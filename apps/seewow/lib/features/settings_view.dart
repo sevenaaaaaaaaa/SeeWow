@@ -121,7 +121,7 @@ class SettingsView extends StatelessWidget {
               ListTile(
                 leading: const Icon(Icons.theaters_outlined),
                 title: const Text('放映与播放'),
-                subtitle: const Text('入场片头、全屏、后台播放和音频电平'),
+                subtitle: const Text('解码核心、性能模式、全屏、音画同步与音频电平'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => configurePlayback(context),
               ),

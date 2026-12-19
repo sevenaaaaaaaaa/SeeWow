@@ -6,15 +6,10 @@ import 'package:seewow/data/library_store.dart';
 import 'package:seewow/data/online_source_store.dart';
 import 'package:seewow/design/liquid_nav.dart';
 
-/// 1.21.2 把源包塞进了包里，入口却留在「更多」弹层：底部第 5 席写着「短剧」，
-/// 要点两次才到「在线源」，首页一个字没提。这条测试钉住入口本身——源包再好，
-/// 找不到就等于没有。
-///
-/// 1.21.7：「片源与订阅」是配置而不是内容，撤出导航改由顶栏进入，空出的
-/// 第 4 席交给「在线源」。断言从「第五席」挪到「常驻席」，要钉的意图没变：
-/// 手机上一眼看得见、一点就进去。
+/// 手机底部导航固定五席：首页 / 在线 / 片库 / 助手 / 更多。
+/// 五席语义统一、永不变形，点击「更多」单击即开，站在二级页再点「更多」仍能重新展开。
 void main() {
-  testWidgets('手机宽度下，「在线源」常驻导航，一点直达', (tester) async {
+  testWidgets('手机底部导航固定五席，在线与更多一点直达且不变形', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -38,29 +33,46 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1200));
     await tester.pumpAndSettle();
 
-    // 「在线源」是常驻席，不是藏在「更多」弹层里的东西。
-    final seat = find.descendant(
-      of: find.byType(LiquidTabBar),
-      matching: find.text('在线源'),
-    );
-    expect(seat, findsOneWidget, reason: '导航里要常驻「在线源」');
-    // 片源与订阅撤出导航后，座位上不该再出现「片源」。
-    expect(
-      find.descendant(of: find.byType(LiquidTabBar), matching: find.text('片源')),
-      findsNothing,
-      reason: '「片源与订阅」不再占导航席',
-    );
+    final bar = find.byType(LiquidTabBar);
+    for (final label in const ['首页', '在线', '片库', '助手', '更多']) {
+      expect(
+        find.descendant(of: bar, matching: find.text(label)),
+        findsOneWidget,
+        reason: '底部导航应固定展示「$label」',
+      );
+    }
 
-    await tester.tap(seat);
+    // 点「在线」直达在线搜片页。
+    await tester.tap(find.descendant(of: bar, matching: find.text('在线')));
+    await tester.pumpAndSettle();
+    expect(find.text('片名搜索'), findsOneWidget);
+    expect(find.textContaining('问一遍已启用的'), findsOneWidget);
+
+    // 点「更多」单击直达分类抽屉，选择「短剧」进入短剧页。
+    final moreTab = find.descendant(of: bar, matching: find.text('更多'));
+    await tester.tap(moreTab);
+    await tester.pumpAndSettle();
+    expect(find.text('频道与影院管理'), findsOneWidget);
+    await tester.tap(find.text('短剧').last);
     await tester.pumpAndSettle();
 
-    // 进来就是可搜的页面：搜索模式与空态说明在。站数不再印在页头
-    // （首页「在线采集站」直达条与「站点与导入」里都有），页头只留
-    // 模式切换与搜索，不再用大标题占首屏。
-    expect(find.text('片名搜索'), findsOneWidget);
-    // 「短剧」在模式 chip 与导航席各出现一次。
-    expect(find.text('短剧'), findsAtLeastNWidgets(1));
-    expect(find.textContaining('SITES'), findsNothing);
-    expect(find.textContaining('问一遍已启用的'), findsOneWidget);
+    // 站在二级页时，第五席仍固定叫「更多」，不会变形为「短剧」。
+    expect(
+      find.descendant(of: bar, matching: find.text('更多')),
+      findsOneWidget,
+      reason: '第五席永不变形',
+    );
+    expect(
+      find.descendant(of: bar, matching: find.text('短剧')),
+      findsNothing,
+      reason: '底部导航不应随页面变身成「短剧」',
+    );
+
+    // 站在二级页时再次点击「更多」（allowRetap），仍可立即弹出抽屉切到其它频道。
+    await tester.tap(moreTab);
+    await tester.pumpAndSettle();
+    expect(find.text('频道与影院管理'), findsOneWidget);
+    expect(find.text('直播'), findsOneWidget);
+    expect(find.text('片源与订阅'), findsOneWidget);
   });
 }

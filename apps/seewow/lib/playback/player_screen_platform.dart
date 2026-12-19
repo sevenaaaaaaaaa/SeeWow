@@ -234,7 +234,15 @@ extension _PlayerPlatform on _PlayerScreenState {
   Future<void> _toggleFullscreen() async {
     if (PlaybackWindow.desktop) {
       try {
+        final resumeOnWindows = Platform.isWindows && _player.state.playing;
+        if (resumeOnWindows) await _player.pause();
         await _window.toggleFullscreen();
+        if (resumeOnWindows && mounted) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          if (mounted && (_foreground || _backgroundAllowed)) {
+            await _player.play();
+          }
+        }
         if (mounted) _setState(() {});
       } catch (_) {
         _message('系统全屏暂不可用');

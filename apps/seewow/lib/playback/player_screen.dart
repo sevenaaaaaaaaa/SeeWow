@@ -20,6 +20,8 @@ import 'frame_bookmarks.dart';
 import 'audio_level.dart';
 import 'audio_privacy.dart';
 import 'audio_enhancement.dart';
+import 'decoder_config.dart';
+import '../design/render_performance.dart';
 import 'commentary_controller.dart';
 import 'playback_gestures.dart';
 import 'play_pause_orb.dart';
@@ -166,6 +168,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _hoverBar = false;
   bool _mobileFullscreen = false;
   bool _capturingAiFrame = false;
+  String _activeDecoder = 'LIBMPV';
 
   /// 拆到 part 里的扩展方法不能直接调 `setState`（它是 State 的受保护成员，
   /// 在扩展里调会报 invalid_use_of_protected_member）。统一走这个入口。
@@ -197,10 +200,21 @@ class _PlayerScreenState extends State<PlayerScreen>
         muted: true,
       ),
     );
-    _controller = VideoController(_player);
+    _controller = VideoController(
+      _player,
+      configuration: DecoderConfig.videoControllerConfig(
+        hwdec: _prefs.hwdec,
+        gpuRender: _prefs.gpuRender,
+      ),
+    );
     _level = AudioLevel(_player)..addListener(_aiChanged);
     _window.addListener(_aiChanged);
-    _introDone = widget.isLive || widget.item.kind == MediaKind.audio;
+    // Windows 流畅/集显模式下跳过 2 秒动画片头，防止片头动效与全屏切换叠加导致音画错位。
+    _introDone =
+        widget.isLive ||
+        widget.item.kind == MediaKind.audio ||
+        _prefs.entrance == EntranceStyle.none ||
+        (Platform.isWindows && RenderPerformance.liteVisuals);
     _prefs.addListener(_playbackPreferencesChanged);
     RemoteHub.instance.attach(this);
     PlaybackWindow.channel.setMethodCallHandler(_platformEvent);
@@ -251,6 +265,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         _afNeedsApply = false;
         _applyEnhancement();
       }
+      if (p) unawaited(_refreshActiveDecoder());
     });
     _bufferSub = _player.stream.buffering.listen((b) {
       if (mounted) setState(() => _buffering = b);
@@ -293,7 +308,19 @@ class _PlayerScreenState extends State<PlayerScreen>
               );
             }
           }
+          // Windows 全屏切换会重建 Win32 HWND / ANGLE 交换链（耗时 150–500ms），
+          // 若切换瞬间音轨已在走而视频帧阻塞，音频会永久超前（音画不同步）。
+          // 切全屏前短暂暂停，等交换链稳定后再恢复播放即可完全锁住音画同步。
+          final pauseForWindowsFullscreen =
+              Platform.isWindows && wantsFullscreen && _player.state.playing;
+          if (pauseForWindowsFullscreen) await _player.pause();
           await _window.begin(enterFullscreen: wantsFullscreen);
+          if (pauseForWindowsFullscreen && mounted) {
+            await Future<void>.delayed(const Duration(milliseconds: 140));
+            if (mounted && (_foreground || _backgroundAllowed)) {
+              await _player.play();
+            }
+          }
         } else if (_prefs.fullscreen &&
             !widget.isLive &&
             widget.item.kind != MediaKind.audio) {
@@ -364,11 +391,54 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _playbackPreferencesChanged() {
     _scanUnavailable = false;
     _configureSensitiveScan();
-    _level.enable(_prefs.meter);
+    final allowMeter = _allowAudioMeter(_target?.locator ?? widget.item.locator);
+    _level.enable(allowMeter);
+    unawaited(_applyDecoderSettings());
     _configureBackground().catchError((Object _) {
       _message('后台播放设置未能应用，请检查系统支持');
     });
     if (mounted) setState(() {});
+  }
+
+  /// 音频电平采样会每 4 秒另起一个 libmpv 解码实例并写临时 WAV。
+  /// 网络流（重拉分片翻倍占带宽）与 Windows 集显/流畅模式默认关闭，避免抢占
+  /// 低压 CPU 与磁盘 I/O 引起全屏卡顿和音画漂移。
+  bool _allowAudioMeter(String locator) {
+    if (!_prefs.meter) return false;
+    if (StreamCache.isNetwork(locator)) return false;
+    if (Platform.isWindows && RenderPerformance.liteVisuals) return false;
+    return true;
+  }
+
+  Future<void> _applyDecoderSettings() async {
+    if (!mounted || _player.platform is! NativePlayer) return;
+    final native = _player.platform as NativePlayer;
+    final props = DecoderConfig.mpvProperties(
+      hwdec: _prefs.hwdec,
+      threads: _prefs.decoderThreads,
+      performance: _prefs.performance,
+      audioDelayMs: _prefs.audioDelayMs,
+      highScale: _prefs.scale == ScaleQuality.high,
+    );
+    for (final entry in props.entries) {
+      try {
+        await native.setProperty(entry.key, entry.value);
+      } catch (_) {}
+    }
+    await _refreshActiveDecoder();
+  }
+
+  Future<void> _refreshActiveDecoder() async {
+    if (!mounted || _player.platform is! NativePlayer) return;
+    final native = _player.platform as NativePlayer;
+    try {
+      final current = await native.getProperty('hwdec-current');
+      final threads = DecoderConfig.resolveThreads(_prefs.decoderThreads);
+      final label = DecoderConfig.formatActiveDecoder(current, threads);
+      if (mounted && label != _activeDecoder) {
+        setState(() => _activeDecoder = label);
+      }
+    } catch (_) {}
   }
 
   void _finishEntrance() {
@@ -415,6 +485,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_player.platform is NativePlayer) {
       final native = _player.platform as NativePlayer;
       await native.setProperty('mute', 'no');
+      // 开片前写入解码核心、线程上限与音画同步参数，避免默认 hwdec=auto 在
+      // Windows Intel 核显上卡死或全屏音画漂移。
+      await _applyDecoderSettings();
       // 在线播放：分片落盘 + 30 秒前向缓冲。本地文件与直播也走同一条路径，
       // 但只有 http(s) 才打开磁盘缓存，免得本地播放也去写一份副本。
       await StreamCache.apply(
@@ -446,8 +519,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     _configureSensitiveScan();
     unawaited(_loadChapters());
     await _applyEnhancement();
-    await _level.enable(_prefs.meter);
+    await _level.enable(_allowAudioMeter(target.locator));
     if (_introDone && (_foreground || _backgroundAllowed)) await _player.play();
+    unawaited(_refreshActiveDecoder());
   }
 
   void _scheduleHide() {

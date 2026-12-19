@@ -100,6 +100,21 @@ void main() {
       expect(a.identicalTo(c), isFalse);
     });
   });
+
+  group('buildTopicShelves', () {
+    test('只收有命中的专题，关键词不足时自动补大类专题', () {
+      final shelves = buildTopicShelves([
+        _hit('星际远航', category: '科幻片', year: '2026'),
+        _hit('太空漫游', category: '科幻片', year: '2025'),
+        _hit('雨夜迷案', category: '悬疑剧', year: '2026'),
+        _hit('城市探案', category: '国产剧', year: '2025'),
+      ]);
+      final names = shelves.map((s) => s.topic.name).toList();
+      expect(names, contains('太空科幻'));
+      expect(names, contains('悬案迷踪'));
+      expect(shelves.every((s) => s.hits.isNotEmpty), isTrue);
+    });
+  });
 }
 
 void _nsfwTests() {

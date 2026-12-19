@@ -199,35 +199,31 @@ void main() {
       await tester.pumpAndSettle();
       await shoot('phone-library');
     }
-    if (find.text('Agent').evaluate().isNotEmpty) {
-      await tester.tap(find.text('Agent').last);
+    if (find.text('助手').evaluate().isNotEmpty) {
+      await tester.tap(find.text('助手').last);
       await tester.pumpAndSettle();
       await shoot('phone-agent');
     }
-    // 片源与订阅不再占导航席：手机顶栏的图标就是入口。
-    final sourcesEntry = find.byTooltip('片源与订阅');
-    if (sourcesEntry.evaluate().isNotEmpty) {
-      await tester.tap(sourcesEntry.first);
-      await tester.pumpAndSettle();
-      await shoot('phone-sources');
-    }
-    // The fifth seat: back to home first (it names the page you stand on),
-    // then tap twice — once to stand on it, once to open the shelf.
-    if (find.text('放映').evaluate().isNotEmpty) {
-      await tester.tap(find.text('放映').last);
-      await tester.pumpAndSettle();
-    }
-    Finder seat() => find.descendant(
+    // 固定「更多」席位：单击展开，可直接进入片源与订阅。
+    final moreSeat = find.descendant(
       of: find.byType(LiquidTabBar),
-      matching: find.text('短剧'),
+      matching: find.text('更多'),
     );
-    if (seat().evaluate().isNotEmpty) {
-      await tester.tap(seat().first);
-      await tester.pumpAndSettle();
-      await tester.tap(seat().first);
+    if (moreSeat.evaluate().isNotEmpty) {
+      await tester.tap(moreSeat.first);
       await tester.pumpAndSettle();
       await shoot('phone-more-sheet');
-      await tester.tapAt(const Offset(200, 60));
+      if (find.text('片源与订阅').evaluate().isNotEmpty) {
+        await tester.tap(find.text('片源与订阅').last);
+        await tester.pumpAndSettle();
+        await shoot('phone-sources');
+      } else {
+        await tester.tapAt(const Offset(200, 60));
+        await tester.pumpAndSettle();
+      }
+    }
+    if (find.text('首页').evaluate().isNotEmpty) {
+      await tester.tap(find.text('首页').last);
       await tester.pumpAndSettle();
     }
 

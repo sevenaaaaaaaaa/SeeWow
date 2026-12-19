@@ -174,8 +174,8 @@ class _SeeWowAppState extends State<SeeWowApp> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: WowSkin.I,
+    return ListenableBuilder(
+      listenable: Listenable.merge([WowSkin.I, PlaybackPreferences.I]),
       builder: (context, _) => MaterialApp(
         title: 'SeeWow',
         debugShowCheckedModeBanner: false,

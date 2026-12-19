@@ -58,18 +58,25 @@ class _SpectrumMeterState extends State<SpectrumMeter>
   late final Ticker _ticker = createTicker(_tick);
   late List<double> _shown = SpectrumShape.bands(0, bars: widget.bars);
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final run = widget.active && !MediaQuery.disableAnimationsOf(context);
+  void _syncTicker() {
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final hasEnergy = (widget.level ?? 0) > 0.002;
+    final settled = _shown.every((v) => v <= 0.002);
+    final run = widget.active && !reduce && (hasEnergy || !settled);
     if (run && !_ticker.isActive) {
       _ticker.start();
     } else if (!run && _ticker.isActive) {
       _ticker.stop();
     }
-    if (!run) {
+    if (!widget.active || reduce) {
       _shown = SpectrumShape.bands(widget.level ?? 0, bars: widget.bars);
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTicker();
   }
 
   @override
@@ -78,6 +85,7 @@ class _SpectrumMeterState extends State<SpectrumMeter>
     if (old.bars != widget.bars) {
       _shown = SpectrumShape.bands(widget.level ?? 0, bars: widget.bars);
     }
+    _syncTicker();
   }
 
   void _tick(Duration _) {
@@ -91,7 +99,11 @@ class _SpectrumMeterState extends State<SpectrumMeter>
       if ((value - now).abs() > 0.002) moved = true;
       return value.clamp(0.0, 1.0);
     });
-    if (moved) setState(() => _shown = next);
+    if (moved) {
+      setState(() => _shown = next);
+    } else if ((widget.level ?? 0) <= 0.002 && _ticker.isActive) {
+      _ticker.stop();
+    }
   }
 
   @override

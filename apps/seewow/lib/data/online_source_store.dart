@@ -116,8 +116,12 @@ class OnlineSourceStore extends ChangeNotifier {
         toast = '内置源包已更新（${pack.sites.length} 个站点）';
       }
       if (pack.version != null) _packVersion = pack.version!;
-      // 公开包不带任何站点；本地包读不到源包时才回落到代码种子。
-      if (sites.isEmpty && !noBuiltinSources) sites.addAll(seedOnlineSites);
+      // 公开包不带任何站点；带源包时若旧清单为空（例如之前装过无源 Windows 版
+      // 留下空 sites:[]），优先灌入源包，其次回落代码种子，并写盘固化。
+      if (sites.isEmpty && !noBuiltinSources) {
+        sites.addAll(pack.sites.isNotEmpty ? pack.sites : seedOnlineSites);
+        dirty = true;
+      }
       final unique = dedupeSites(sites);
       sites
         ..clear()
@@ -145,7 +149,7 @@ class OnlineSourceStore extends ChangeNotifier {
       // 就当作空，让调用方回落到代码里的种子，绝不让启动卡在这里。
       final text = await rootBundle
           .loadString(builtinPack)
-          .timeout(const Duration(milliseconds: 750), onTimeout: () => '');
+          .timeout(const Duration(seconds: 3), onTimeout: () => '');
       if (text.isEmpty) return (sites: const <OnlineSite>[], version: null);
       final raw = jsonDecode(text);
       final list = raw is Map ? raw['sites'] : null;

@@ -172,7 +172,11 @@ extension _PlayerAudio on _PlayerScreenState {
     final native = _player.platform as NativePlayer;
     try {
       final scale = scaleValue(_prefs.scale);
-      if (scale != null) await native.setProperty('scale', scale);
+      if (scale != null) {
+        await native.setProperty('scale', scale);
+      } else if (RenderPerformance.liteVisuals) {
+        await native.setProperty('scale', 'bilinear');
+      }
       await native.setProperty('deband', debandValue(_prefs.deband) ?? 'no');
       await native.setProperty('vf', sharpenVf(_prefs.sharpen) ?? '');
       int? sampleRate;
@@ -236,34 +240,117 @@ extension _PlayerAudio on _PlayerScreenState {
           onPressed: onTap,
         );
         return SafeArea(
-          child: Container(
-            margin: const EdgeInsets.all(14),
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
-            constraints: const BoxConstraints(maxWidth: 560),
-            decoration: BoxDecoration(
-              color: WowColors.panel,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: WowColors.line),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      '音效与画质',
-                      style: WowType.display(18, FontWeight.w600, spacing: -.3),
+          child: SingleChildScrollView(
+            child: Container(
+              margin: const EdgeInsets.all(14),
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+              constraints: const BoxConstraints(maxWidth: 560),
+              decoration: BoxDecoration(
+                color: WowColors.panel,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: WowColors.line),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '解码、音效与画质',
+                        style: WowType.display(18, FontWeight.w600, spacing: -.3),
+                      ),
+                      const SizedBox(width: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: WowColors.accent.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          _activeDecoder,
+                          style: WowType.monoLabel(9, color: WowColors.accent),
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: '关闭',
+                        onPressed: () => Navigator.of(sheetContext).pop(),
+                        icon: const Icon(Icons.close_rounded, size: 20),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  section('解码核心（硬解 / 软解）', [
+                    for (final mode in HwdecMode.values)
+                      chip(
+                        mode.shortLabel,
+                        prefs.hwdec == mode,
+                        () async {
+                          await prefs.setDecoder(hwdecMode: mode);
+                          await _applyDecoderSettings();
+                        },
+                      ),
+                  ]),
+                  section('解码 CPU 核心数', [
+                    for (final count in kDecoderThreadOptions)
+                      chip(
+                        count == 0
+                            ? '自动 (${DecoderConfig.resolveThreads(0)}核)'
+                            : '$count 核',
+                        prefs.decoderThreads == count,
+                        () async {
+                          await prefs.setDecoder(threads: count);
+                          await _applyDecoderSettings();
+                        },
+                      ),
+                  ]),
+                  section('音画同步偏移', [
+                    SizedBox(
+                      width: 460,
+                      child: Row(
+                        children: [
+                          const Icon(Icons.av_timer_rounded, size: 16),
+                          Expanded(
+                            child: Slider(
+                              value: prefs.audioDelayMs
+                                  .clamp(-500, 500)
+                                  .toDouble(),
+                              min: -500,
+                              max: 500,
+                              divisions: 40,
+                              label: '${prefs.audioDelayMs} ms',
+                              onChanged: (v) async {
+                                await prefs.setDecoder(delayMs: v.round());
+                                await _applyDecoderSettings();
+                              },
+                            ),
+                          ),
+                          SizedBox(
+                            width: 68,
+                            child: Text(
+                              prefs.audioDelayMs == 0
+                                  ? '0 ms'
+                                  : '${prefs.audioDelayMs > 0 ? '+' : ''}${prefs.audioDelayMs} ms',
+                              style: WowType.monoLabel(10),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: '复位偏移',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () async {
+                              await prefs.setDecoder(delayMs: 0);
+                              await _applyDecoderSettings();
+                            },
+                            icon: const Icon(Icons.restart_alt, size: 18),
+                          ),
+                        ],
+                      ),
                     ),
-                    const Spacer(),
-                    IconButton(
-                      tooltip: '关闭',
-                      onPressed: () => Navigator.of(sheetContext).pop(),
-                      icon: const Icon(Icons.close_rounded, size: 20),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
+                  ]),
                 section('音效', [
                   for (final preset in EqPreset.values)
                     chip(
@@ -366,7 +453,8 @@ extension _PlayerAudio on _PlayerScreenState {
                     color: WowColors.muted,
                   ),
                 ),
-              ],
+                ],
+              ),
             ),
           ),
         );

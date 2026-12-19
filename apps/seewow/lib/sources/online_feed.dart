@@ -7,6 +7,7 @@ import '../data/library_store.dart';
 import '../data/online_source_store.dart';
 import '../domain/library_intelligence.dart';
 import '../domain/media_item.dart';
+import '../domain/online_source.dart';
 import 'cms_vod_client.dart';
 import 'online_catalog.dart';
 import 'online_vod_service.dart';
@@ -27,6 +28,10 @@ class OnlineFeed {
     required this.dramaPicks,
     required this.keywords,
     required this.siteCount,
+    this.heroPicks = const [],
+    this.hotPicks = const [],
+    this.topics = const [],
+    this.siteCounts = const {},
     this.failures = const {},
   });
 
@@ -36,13 +41,32 @@ class OnlineFeed {
   /// 在线短剧货架（用户明确点过「短剧」这条线，保留独立货架）。
   final List<OnlineSearchHit> dramaPicks;
 
+  /// 首页首推焦点候选（跨站热度、海报完整度、简介与口味加权，去重且题材分散）。
+  final List<OnlineSearchHit> heroPicks;
+
+  /// 最近热播（跨站覆盖数、更新时间、近期年份与连载/高清备注综合排序）。
+  final List<OnlineSearchHit> hotPicks;
+
+  /// 精选专题货架（仅保留有真实片源命中的专题）。
+  final List<OnlineTopicShelf> topics;
+
+  /// 规范化片名 → 出现的不同站点数（用于标记「多站热播」）。
+  final Map<String, int> siteCounts;
+
   /// 本次用了哪些信号词。展示在货架副标题里，排序对用户可解释。
   final List<String> keywords;
 
   final int siteCount;
   final Map<String, String> failures;
 
-  bool get isEmpty => picks.isEmpty && dramaPicks.isEmpty;
+  bool get isEmpty =>
+      picks.isEmpty &&
+      dramaPicks.isEmpty &&
+      heroPicks.isEmpty &&
+      hotPicks.isEmpty;
+
+  int sitesFor(OnlineSearchHit hit) =>
+      siteCounts[WorkAggregator.normalizeTitle(hit.item.name)] ?? 1;
 }
 
 /// 从 Agent 最近任务提炼在线浏览信号。只认类型词与明确点出的片名，
@@ -157,6 +181,214 @@ class OnlineFeedEngine {
       if (picks.length >= limit) break;
     }
     return picks;
+  }
+
+  /// 跨站同名同年去重，并统计每部片在多少个不同站点上出现过。
+  /// 同组重复条目里择优选出资料最完整的那条（有海报 > 有简介 > 有备注/演员/更新时间），
+  /// 避免首页海报墙因为先回包的无图站点而出现大片灰卡。
+  ({List<OnlineSearchHit> catalog, Map<String, int> siteCounts})
+  deduplicateAndScoreSites(Iterable<OnlineSearchHit> pool) {
+    final siteIdsByTitle = <String, Set<String>>{};
+    final bestByKey = <String, OnlineSearchHit>{};
+    final bestScoreByKey = <String, int>{};
+    final order = <String>[];
+
+    int richness(OnlineSearchHit hit) {
+      var score = 0;
+      if (hit.item.pic.trim().isNotEmpty) score += 4;
+      if (hit.item.cleanSynopsis.length >= 12) score += 2;
+      if (hit.item.remarks.trim().isNotEmpty) score += 1;
+      if (hit.item.actor.trim().isNotEmpty) score += 1;
+      if (hit.item.updatedAt.trim().isNotEmpty) score += 1;
+      if (hit.item.year.trim().isNotEmpty) score += 1;
+      return score;
+    }
+
+    for (final hit in pool) {
+      final norm = WorkAggregator.normalizeTitle(hit.item.name);
+      if (norm.isEmpty) continue;
+      (siteIdsByTitle[norm] ??= <String>{}).add(hit.site.id);
+      final key = '$norm|${hit.item.year}';
+      final r = richness(hit);
+      final prev = bestScoreByKey[key];
+      if (prev == null) {
+        order.add(key);
+        bestByKey[key] = hit;
+        bestScoreByKey[key] = r;
+      } else if (r > prev) {
+        bestByKey[key] = hit;
+        bestScoreByKey[key] = r;
+      }
+    }
+
+    return (
+      catalog: [for (final key in order) bestByKey[key]!],
+      siteCounts: {
+        for (final entry in siteIdsByTitle.entries)
+          entry.key: entry.value.length,
+      },
+    );
+  }
+
+  /// 「最近热播」排序：跨站共识（多个站同时在更）+ 更新时间新鲜度 + 近期年份
+  /// + 连载/高清备注 + 封面完整度。
+  List<OnlineSearchHit> rankHot(
+    Iterable<OnlineSearchHit> hits, {
+    required Map<String, int> siteCounts,
+    required Set<String> dislikedTitles,
+    DateTime? now,
+    int limit = 16,
+  }) {
+    final clock = now ?? DateTime.now();
+    final currentYear = clock.year;
+    final scored = <(OnlineSearchHit, double)>[];
+    for (final hit in hits) {
+      final norm = WorkAggregator.normalizeTitle(hit.item.name);
+      if (norm.isEmpty) continue;
+      var score = 0.0;
+      final sites = siteCounts[norm] ?? 1;
+      if (sites > 1) score += (sites - 1) * 4.5;
+
+      final year = int.tryParse(hit.item.year) ?? 0;
+      if (year >= currentYear) {
+        score += 5.0;
+      } else if (year == currentYear - 1) {
+        score += 3.0;
+      } else if (year == currentYear - 2) {
+        score += 1.0;
+      }
+
+      final updated = hit.item.updatedTime;
+      if (updated != null) {
+        final days = clock.difference(updated).inDays.abs();
+        if (days <= 3) {
+          score += 4.0;
+        } else if (days <= 14) {
+          score += 2.5;
+        } else if (days <= 45) {
+          score += 1.0;
+        }
+      }
+
+      final remarks = hit.item.remarks;
+      if (RegExp(r'更新至|连载|第\d+集|新更').hasMatch(remarks)) {
+        score += 2.5;
+      } else if (RegExp(r'HD|4K|蓝光|超清|抢先|全\d+集|正片', caseSensitive: false)
+          .hasMatch(remarks)) {
+        score += 1.2;
+      }
+
+      if (hit.item.pic.trim().isNotEmpty) score += 3.0;
+      final rating = double.tryParse(hit.item.score) ?? 0;
+      if (rating >= 7.5) score += 1.5;
+      if (dislikedTitles.contains(norm)) score -= 15;
+
+      scored.add((hit, score));
+    }
+
+    scored.sort((a, b) {
+      final order = b.$2.compareTo(a.$2);
+      if (order != 0) return order;
+      final ay = int.tryParse(a.$1.item.year) ?? 0;
+      final by = int.tryParse(b.$1.item.year) ?? 0;
+      return by.compareTo(ay);
+    });
+
+    final seen = <String>{};
+    final result = <OnlineSearchHit>[];
+    for (final (hit, _) in scored) {
+      final norm = WorkAggregator.normalizeTitle(hit.item.name);
+      if (!seen.add(norm)) continue;
+      result.add(hit);
+      if (result.length >= limit) break;
+    }
+    return result;
+  }
+
+  /// 「首页首推」筛选：优先有海报、有简介、跨站热播、近期上映且契合口味的长片/剧集，
+  /// 并在前 5 位尽量分散题材，避免五张首推全是同一种类型。
+  List<OnlineSearchHit> rankHero(
+    Iterable<OnlineSearchHit> hits, {
+    required Map<String, int> siteCounts,
+    required Set<String> preferredGenres,
+    required Set<String> dislikedTitles,
+    required Set<String> libraryTitles,
+    DateTime? now,
+    int limit = 5,
+  }) {
+    final clock = now ?? DateTime.now();
+    final currentYear = clock.year;
+    final nonDrama = [
+      for (final hit in hits)
+        if (classifyCategory(hit.category) != OnlineGenre.shortDrama) hit,
+    ];
+    final candidates = nonDrama.isNotEmpty ? nonDrama : hits.toList();
+
+    final scored = <(OnlineSearchHit, double)>[];
+    for (final hit in candidates) {
+      final norm = WorkAggregator.normalizeTitle(hit.item.name);
+      if (norm.isEmpty) continue;
+      var score = 0.0;
+      if (hit.item.pic.trim().isNotEmpty) score += 8.0;
+      if (hit.item.cleanSynopsis.length >= 16) score += 3.0;
+      if (hit.item.remarks.trim().isNotEmpty) score += 1.0;
+
+      final sites = siteCounts[norm] ?? 1;
+      if (sites > 1) score += (sites - 1) * 3.5;
+
+      final year = int.tryParse(hit.item.year) ?? 0;
+      if (year >= currentYear) {
+        score += 4.0;
+      } else if (year == currentYear - 1) {
+        score += 2.5;
+      }
+
+      final cat = WorkAggregator.normalizeTitle(hit.category);
+      for (final g in preferredGenres) {
+        if (cat.contains(WorkAggregator.normalizeTitle(g))) {
+          score += 2.5;
+          break;
+        }
+      }
+
+      final rating = double.tryParse(hit.item.score) ?? 0;
+      if (rating >= 7.5) score += 2.0;
+      if (dislikedTitles.contains(norm)) score -= 20;
+      if (libraryTitles.contains(norm)) score -= 3;
+
+      scored.add((hit, score));
+    }
+
+    scored.sort((a, b) {
+      final order = b.$2.compareTo(a.$2);
+      if (order != 0) return order;
+      final ay = int.tryParse(a.$1.item.year) ?? 0;
+      final by = int.tryParse(b.$1.item.year) ?? 0;
+      return by.compareTo(ay);
+    });
+
+    final seen = <String>{};
+    final result = <OnlineSearchHit>[];
+    final genreCounts = <OnlineGenre, int>{};
+    final deferred = <OnlineSearchHit>[];
+
+    for (final (hit, _) in scored) {
+      final norm = WorkAggregator.normalizeTitle(hit.item.name);
+      if (!seen.add(norm)) continue;
+      final g = classifyCategory(hit.category);
+      if ((genreCounts[g] ?? 0) < 2) {
+        genreCounts[g] = (genreCounts[g] ?? 0) + 1;
+        result.add(hit);
+      } else {
+        deferred.add(hit);
+      }
+      if (result.length >= limit) break;
+    }
+    for (final hit in deferred) {
+      if (result.length >= limit) break;
+      result.add(hit);
+    }
+    return result;
   }
 }
 
@@ -289,13 +521,129 @@ class OnlineFeedController extends ChangeNotifier {
     }..removeWhere((name) => name.isEmpty);
 
     try {
-      // 全量编目：每个站点拉一次分类表，按六大类各取第一个命中分类的
-      // 第一页（每站最多 4 类，控制请求量）。分类池是分类筛选、专题、
-      // 明星索引与个性化推荐共用的地基——不再只盯着短剧抓。
+      // 全量编目：每个站点先抓一页全站最新更新（最近热播的一手来源），再按大类
+      // 取前 3 个命中分类的第一页（每站最多 4 次请求，控制网络开销）。
+      // 编目结果在站点回包过程中渐进构建并推送到首页，不必干等最慢站点超时。
       final pool = <OnlineSearchHit>[];
       final nsfwPool = <OnlineSearchHit>[];
       final failures = <String, String>{};
       var cursor = 0;
+      var lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
+
+      void publishSnapshot({required bool isFinal}) {
+        if (_disposed || generation != _generation) return;
+        final dedup = engine.deduplicateAndScoreSites(pool);
+        final catalog = dedup.catalog;
+        final siteCounts = dedup.siteCounts;
+        _catalogAll = catalog;
+        _nsfwAll = engine.deduplicateAndScoreSites(nsfwPool).catalog;
+        _catalogByGenre
+          ..clear()
+          ..addEntries([
+            for (final genre in OnlineGenre.values)
+              MapEntry(
+                genre,
+                [
+                  for (final hit in catalog)
+                    if (classifyCategory(hit.category) == genre) hit,
+                ],
+              ),
+          ]);
+
+        final rankedPicks = engine.rank(
+          [
+            for (final hit in catalog)
+              if (classifyCategory(hit.category) != OnlineGenre.shortDrama) hit,
+          ],
+          preferredGenres: taste.genres.toSet(),
+          watchedTitles: watchedTitles,
+          dislikedTitles: dislikedTitles,
+          libraryTitles: libraryTitles,
+          signals: signals,
+          limit: 24,
+        );
+        final rankedDrama = engine.rank(
+          [
+            for (final hit in catalog)
+              if (classifyCategory(hit.category) == OnlineGenre.shortDrama) hit,
+          ],
+          preferredGenres: taste.genres.toSet(),
+          watchedTitles: watchedTitles,
+          dislikedTitles: dislikedTitles,
+          libraryTitles: libraryTitles,
+          signals: signals,
+          limit: 12,
+        );
+        final dramaNames = {
+          for (final hit in rankedDrama)
+            WorkAggregator.normalizeTitle(hit.item.name),
+        };
+        final dedupPicks = [
+          for (final hit in rankedPicks)
+            if (!dramaNames.contains(WorkAggregator.normalizeTitle(hit.item.name)))
+              hit,
+        ];
+        final heroPicks = engine.rankHero(
+          catalog,
+          siteCounts: siteCounts,
+          preferredGenres: taste.genres.toSet(),
+          dislikedTitles: dislikedTitles,
+          libraryTitles: libraryTitles,
+        );
+        final hotPicks = engine.rankHot(
+          [
+            for (final hit in catalog)
+              if (classifyCategory(hit.category) != OnlineGenre.shortDrama) hit,
+          ],
+          siteCounts: siteCounts,
+          dislikedTitles: dislikedTitles,
+        );
+        final topics = buildTopicShelves(catalog);
+
+        final nextFeed = OnlineFeed(
+          picks: dedupPicks,
+          dramaPicks: rankedDrama,
+          heroPicks: heroPicks,
+          hotPicks: hotPicks,
+          topics: topics,
+          siteCounts: siteCounts,
+          keywords: keywords,
+          siteCount: sites.length,
+          failures: Map.unmodifiable(failures),
+        );
+        if (isFinal) {
+          _feed = nextFeed;
+          _state = nextFeed.isEmpty
+              ? OnlineFeedState.failed
+              : OnlineFeedState.ready;
+          _refreshedAt = DateTime.now();
+          notifyListeners();
+        } else if (!nextFeed.isEmpty) {
+          _feed = nextFeed;
+          notifyListeners();
+        }
+      }
+
+      void collectItems(
+        OnlineSite site,
+        List<CmsVodItem> items,
+        String fallbackCategory,
+      ) {
+        for (final item in items) {
+          if (!item.hasPlayableSource) continue;
+          final hit = OnlineSearchHit(
+            site,
+            item,
+            category: item.typeName.isEmpty ? fallbackCategory : item.typeName,
+          );
+          if (looksNsfw(hit)) {
+            nsfwPool.add(hit);
+          } else {
+            pool.add(hit);
+          }
+        }
+      }
+
       Future<void> catalogWorker() async {
         while (true) {
           final index = cursor++;
@@ -303,41 +651,39 @@ class OnlineFeedController extends ChangeNotifier {
           final site = sites[index];
           final client = _service.clientForSite(site);
           try {
+            // 先拉全站最新一页：这是「最近热播」最真实的一手新鲜源。
+            try {
+              final latestItems = await client
+                  .list(page: 1)
+                  .timeout(_service.perSiteTimeout);
+              collectItems(site, latestItems, '');
+            } catch (_) {
+              // 个别站点不带分类 id 不返列表，回落到分类抓取。
+            }
             final categories = await client
                 .categories()
                 .timeout(_service.perSiteTimeout);
-            // 每类取第一个命中分类；类型顺序即优先级，短剧最先。
+            // 按站点索引轮转采样顺序：保证电影/剧集之外，短剧、动漫、综艺、纪录片
+            // 在跨站编目时都能稳定出货，同时每站请求数仍控制在 4 次以内。
+            final genres = OnlineGenre.values;
+            final rotated = [
+              for (var i = 0; i < genres.length; i++)
+                genres[(i + index) % genres.length],
+            ];
             final chosen = <CmsVodCategory>[];
-            for (final genre in OnlineGenre.values) {
+            for (final genre in rotated) {
               final match = categories.firstWhere(
                 (category) => classifyCategory(category.name) == genre,
                 orElse: () => const CmsVodCategory(-1, ''),
               );
               if (match.id > 0) chosen.add(match);
-              if (chosen.length >= 4) break;
+              if (chosen.length >= 3) break;
             }
             for (final category in chosen) {
               final items = await client
                   .list(categoryId: category.id)
                   .timeout(_service.perSiteTimeout);
-              for (final item in items) {
-                if (!item.hasPlayableSource) continue;
-                final hit = OnlineSearchHit(
-                  site,
-                  item,
-                  category: item.typeName.isEmpty
-                      ? category.name
-                      : item.typeName,
-                );
-                // NSFW 一律分流：主空间永远干净；解耦空间也只能在
-                // NSFW 筛选位里单独看到。某些站本身就是聚合站，分类
-                // 筛不干净的内容在这里被拦在主墙外。
-                if (looksNsfw(hit)) {
-                  nsfwPool.add(hit);
-                } else {
-                  pool.add(hit);
-                }
-              }
+              collectItems(site, items, category.name);
             }
           } on TimeoutException {
             failures[site.name] = '超时未响应';
@@ -347,8 +693,16 @@ class OnlineFeedController extends ChangeNotifier {
             failures[site.name] = '无法连接';
           } finally {
             client.close();
-            // 每个站点编目完就推一帧：墙上的筛选数量是渐进长出来的。
-            if (generation == _generation && !_disposed) notifyListeners();
+            if (generation == _generation && !_disposed) {
+              final now = DateTime.now();
+              if (pool.isNotEmpty &&
+                  (_feed == null ||
+                      now.difference(lastEmit) >=
+                          const Duration(milliseconds: 700))) {
+                lastEmit = now;
+                publishSnapshot(isFinal: false);
+              }
+            }
           }
         }
       }
@@ -360,93 +714,17 @@ class OnlineFeedController extends ChangeNotifier {
         ),
       );
       if (_disposed || generation != _generation) return;
-
-      // 跨站同名同年的只留一条：筛选墙上不该一排重复海报。
-      final seenTitles = <String>{};
-      final catalog = [
-        for (final hit in pool)
-          if (seenTitles.add(
-            '${WorkAggregator.normalizeTitle(hit.item.name)}|${hit.item.year}',
-          ))
-            hit,
-      ];
-      _catalogAll = catalog;
-      final seenNsfw = <String>{};
-      _nsfwAll = [
-        for (final hit in nsfwPool)
-          if (seenNsfw.add(
-            '${WorkAggregator.normalizeTitle(hit.item.name)}|${hit.item.year}',
-          ))
-            hit,
-      ];
-      _catalogByGenre
-        ..clear()
-        ..addEntries([
-          for (final genre in OnlineGenre.values)
-            MapEntry(
-              genre,
-              [
-                for (final hit in catalog)
-                  if (classifyCategory(hit.category) == genre) hit,
-              ],
-            ),
-          ]);
-
-      final rankedPicks = engine.rank(
-        [
-          for (final hit in catalog)
-            if (classifyCategory(hit.category) != OnlineGenre.shortDrama) hit,
-        ],
-        preferredGenres: taste.genres.toSet(),
-        watchedTitles: watchedTitles,
-        dislikedTitles: dislikedTitles,
-        libraryTitles: libraryTitles,
-        signals: signals,
-        limit: 18,
-      );
-      final rankedDrama = engine.rank(
-        [
-          for (final hit in catalog)
-            if (classifyCategory(hit.category) == OnlineGenre.shortDrama) hit,
-        ],
-        preferredGenres: taste.genres.toSet(),
-        watchedTitles: watchedTitles,
-        dislikedTitles: dislikedTitles,
-        libraryTitles: libraryTitles,
-        signals: signals,
-        limit: 12,
-      );
-      // 短剧不重复占综合货架的坑。
-      final dramaNames = {
-        for (final hit in rankedDrama)
-          WorkAggregator.normalizeTitle(hit.item.name),
-      };
-      final dedupPicks = [
-        for (final hit in rankedPicks)
-          if (!dramaNames.contains(WorkAggregator.normalizeTitle(hit.item.name)))
-            hit,
-      ];
-      if (generation != _generation || _disposed) return;
-      _feed = OnlineFeed(
-        picks: dedupPicks,
-        dramaPicks: rankedDrama,
-        keywords: keywords,
-        siteCount: sites.length,
-        failures: failures,
-      );
-      _state = _feed!.isEmpty
-          ? OnlineFeedState.failed
-          : OnlineFeedState.ready;
-      _refreshedAt = DateTime.now();
+      publishSnapshot(isFinal: true);
     } on TimeoutException {
       if (generation != _generation || _disposed) return;
       if (_feed == null) _state = OnlineFeedState.failed;
+      notifyListeners();
     } catch (_) {
       if (generation != _generation || _disposed) return;
       // 网络全挂时保留上一份内容；第一次就挂则如实报失败。
       if (_feed == null) _state = OnlineFeedState.failed;
+      notifyListeners();
     }
-    notifyListeners();
   }
 
   @override

@@ -321,19 +321,28 @@ extension _PlayerChrome on _PlayerScreenState {
           const SizedBox(width: 8),
         ],
         if (MediaQuery.sizeOf(context).width >= 600)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-            decoration: BoxDecoration(
+          Tooltip(
+            message: '点击切换解码核心、线程数与音画同步',
+            child: InkWell(
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-              color: Colors.white.withValues(alpha: 0.06),
-            ),
-            child: Text(
-              'LIBMPV',
-              style: WowType.monoLabel(
-                8,
-                color: Colors.white.withValues(alpha: 0.75),
-                spacing: 1.6,
+              onTap: _showEnhancementSheet,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.16),
+                  ),
+                  color: Colors.white.withValues(alpha: 0.06),
+                ),
+                child: Text(
+                  _activeDecoder,
+                  style: WowType.monoLabel(
+                    8,
+                    color: Colors.white.withValues(alpha: 0.82),
+                    spacing: 1.4,
+                  ),
+                ),
               ),
             ),
           ),
@@ -356,7 +365,8 @@ extension _PlayerChrome on _PlayerScreenState {
       child: LiquidGlass(
         radius: 20,
         tint: const Color(0xFF0B0D12),
-        opacity: .82,
+        opacity: RenderPerformance.liteVisuals ? .90 : .82,
+        blur: RenderPerformance.liteVisuals ? 0 : null,
         edge: .26,
         padding: const EdgeInsets.fromLTRB(14, 11, 14, 9),
         child: Column(

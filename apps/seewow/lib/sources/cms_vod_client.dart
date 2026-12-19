@@ -53,14 +53,46 @@ class CmsVodItem {
     this.content = '',
     this.playFrom = '',
     this.playUrl = '',
+    this.updatedAt = '',
+    this.score = '',
   });
 
   final String id, name, pic, remarks, typeName, year, area, lang;
   final String actor, director, content, playFrom, playUrl;
+  final String updatedAt, score;
 
   List<CmsVodSource> get sources => CmsVodClient.splitPlayUrl(playFrom, playUrl);
 
   bool get hasPlayableSource => sources.any((source) => source.playable);
+
+  /// 去掉采集站简介里常见的 HTML 标签与实体，供首页首推与详情页展示。
+  String get cleanSynopsis {
+    if (content.isEmpty) return '';
+    return content
+        .replaceAll(RegExp(r'<[^>]*>'), ' ')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  /// 解析 `vod_time` / `<last>`（如 `2026-12-16 14:22:10` 或 `2026-12-16`）。
+  DateTime? get updatedTime {
+    final raw = updatedAt.trim();
+    if (raw.isEmpty) return null;
+    final direct = DateTime.tryParse(raw.replaceFirst(' ', 'T'));
+    if (direct != null) return direct;
+    final match = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(raw);
+    if (match == null) return null;
+    return DateTime(
+      int.parse(match.group(1)!),
+      int.parse(match.group(2)!),
+      int.parse(match.group(3)!),
+    );
+  }
 }
 
 class CmsVodClient {
@@ -176,6 +208,10 @@ class CmsVodClient {
           return value == null ? '' : '$value';
         }
 
+        final blurb = field('vod_blurb');
+        final rawContent = field('vod_content');
+        final doubanScore = field('vod_douban_score');
+        final vodScore = field('vod_score');
         final item = CmsVodItem(
           id: field('vod_id'),
           name: field('vod_name'),
@@ -187,9 +223,13 @@ class CmsVodClient {
           lang: field('vod_lang'),
           actor: field('vod_actor'),
           director: field('vod_director'),
-          content: field('vod_content'),
+          content: rawContent.isNotEmpty ? rawContent : blurb,
           playFrom: field('vod_play_from'),
           playUrl: field('vod_play_url'),
+          updatedAt: field('vod_time'),
+          score: (doubanScore.isNotEmpty && doubanScore != '0' && doubanScore != '0.0')
+              ? doubanScore
+              : (vodScore != '0' && vodScore != '0.0' ? vodScore : ''),
         );
         if (item.name.isNotEmpty) items.add(item);
       }
@@ -233,6 +273,8 @@ class CmsVodClient {
         content: field('des'),
         playFrom: flags.join(sourceSeparator),
         playUrl: urls.join(sourceSeparator),
+        updatedAt: field('last'),
+        score: field('score'),
       );
       if (item.name.isNotEmpty) items.add(item);
     }

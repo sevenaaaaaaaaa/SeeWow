@@ -9,10 +9,19 @@ import 'tokens.dart';
 
 /// One seat in the tab bar.
 class LiquidTab {
-  const LiquidTab({required this.label, required this.icon, this.activeIcon});
+  const LiquidTab({
+    required this.label,
+    required this.icon,
+    this.activeIcon,
+    this.allowRetap = false,
+  });
   final String label;
   final IconData icon;
   final IconData? activeIcon;
+
+  /// 为 true 时，即便当前已落在该席位，再次点击仍触发 [LiquidTabBar.onSelect]
+  /// （例如固定「更多」入口：站在二级页面时再点它可立即重新展开抽屉）。
+  final bool allowRetap;
 }
 
 /// The floating Liquid Glass tab bar.
@@ -51,7 +60,7 @@ class _LiquidTabBarState extends State<LiquidTabBar> {
   }
 
   void _tap(int i) {
-    if (i == widget.index) return;
+    if (i == widget.index && !widget.tabs[i].allowRetap) return;
     if (!MediaQuery.disableAnimationsOf(context)) {
       HapticFeedback.selectionClick();
     }

@@ -82,40 +82,29 @@ class _SheetLabel extends StatelessWidget {
   );
 }
 
-/// What the fifth seat shows while it stands for a section.
-const _overflowMeta =
-    <Section, ({String label, IconData icon, IconData active})>{
-      Section.sources: (
-        label: '片源',
-        icon: Icons.hub_outlined,
-        active: Icons.hub_rounded,
-      ),
-      Section.shortDramas: (
-        label: '短剧',
-        icon: Icons.movie_filter_outlined,
-        active: Icons.movie_filter,
-      ),
-      Section.collections: (
-        label: '片单',
-        icon: Icons.bookmarks_outlined,
-        active: Icons.bookmarks,
-      ),
-      Section.live: (
-        label: '直播',
-        icon: Icons.sensors_rounded,
-        active: Icons.sensors,
-      ),
-      Section.music: (
-        label: '音乐',
-        icon: Icons.library_music_outlined,
-        active: Icons.library_music,
-      ),
-      Section.settings: (
-        label: '设置',
-        icon: Icons.settings_outlined,
-        active: Icons.settings,
-      ),
-    };
+/// 侧栏与命令面板的分组目录：按「发现 / 我的 / 管理」分层，不再十条平铺。
+const _navGroups = [
+  (
+    '观看与发现',
+    [Section.home, Section.online, Section.shortDramas, Section.live],
+  ),
+  (
+    '我的影院',
+    [Section.library, Section.collections, Section.music, Section.agent],
+  ),
+  (
+    '片源与设置',
+    [Section.sources, Section.settings],
+  ),
+];
+
+/// 「更多」面板里的二级频道与管理项元信息。
+const _moreChannels = [
+  (Section.shortDramas, '短剧', '竖屏与快节奏连播', Icons.movie_filter_outlined),
+  (Section.live, '直播', '电视与 IPTV 频道', Icons.sensors_rounded),
+  (Section.collections, '我的片单', '自定义与 AI 合集', Icons.bookmarks_outlined),
+  (Section.music, '音乐库', '无损与本地曲库', Icons.library_music_outlined),
+];
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -231,10 +220,21 @@ class _AppShellState extends State<AppShell> {
       widget.online,
       _store,
       _agent,
+      // Windows 低压 U 上限制并发连接，避免首帧与多站 TLS/JSON 争夺主线程。
+      service: OnlineVodService(concurrency: Platform.isWindows ? 4 : 8),
     );
-    _onlineFeed!.refresh();
     _wireShake();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _launch());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _launch();
+      if (Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST')) {
+        Future<void>.delayed(
+          const Duration(milliseconds: 250),
+          () => _onlineFeed?.refresh(),
+        );
+      } else {
+        _onlineFeed?.refresh();
+      }
+    });
   }
 
   /// Shake-to-refresh: a real accelerometer on phones, a shaken window on the
@@ -321,6 +321,8 @@ class _AppShellState extends State<AppShell> {
   void _openOnlineHit(OnlineSearchHit hit) {
     final feed = _onlineFeed?.feed;
     final pool = [
+      if (feed != null) ...feed.heroPicks,
+      if (feed != null) ...feed.hotPicks,
       if (feed != null) ...feed.picks,
       if (feed != null) ...feed.dramaPicks,
       if (_onlineFeed != null) ..._onlineFeed!.catalogAll,
@@ -390,6 +392,7 @@ class _AppShellState extends State<AppShell> {
         widget.online,
         _store,
         _agent,
+        service: OnlineVodService(concurrency: Platform.isWindows ? 4 : 8),
         allowNsfw: true,
       );
     });
@@ -409,31 +412,65 @@ class _AppShellState extends State<AppShell> {
     if (!_inSpace) _toggleSpace();
   }
 
-  /// The overflow shelf.
-  ///
-  /// Two groups, because the old sheet mixed "places to go" with "things to
-  /// change" in one flat list: 浏览 takes the four content destinations, 设置
-  /// stands alone. Choosing anything here also teaches the fifth seat which
-  /// section it now stands for.
+  /// 「更多」抽屉：固定第五席单击直达，按「频道」宫格与「影院管理」分组。
   Future<void> _showMore() async {
     final phone = MediaQuery.sizeOf(context).width < 620;
     final choice = await showGlassSheet<Object>(
       context: context,
       builder: (sheet) => GlassSheet(
         title: '更多',
-        subtitle: '导航上留了四个常去处，其余都在这里',
+        subtitle: '频道与影院管理',
         children: [
-          const _SheetLabel('浏览'),
-          _sheetEntry(sheet, Section.shortDramas),
-          _sheetEntry(sheet, Section.collections),
-          _sheetEntry(sheet, Section.live),
-          _sheetEntry(sheet, Section.music),
-          const _SheetLabel('管理'),
-          _sheetEntry(sheet, Section.settings),
-          // A phone header cannot hold nine controls, so the two it dropped
-          // live here rather than disappearing.
+          const _SheetLabel('频道'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+            child: LayoutBuilder(
+              builder: (context, c) {
+                final cardWidth = (c.maxWidth - 10) / 2;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final item in _moreChannels)
+                      SizedBox(
+                        width: cardWidth,
+                        child: _moreChannelTile(
+                          sheet,
+                          section: item.$1,
+                          title: item.$2,
+                          subtitle: item.$3,
+                          icon: item.$4,
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+          const _SheetLabel('影院与管理'),
+          _sheetRow(
+            sheet,
+            Section.sources,
+            '片源与订阅',
+            Icons.hub_outlined,
+            selected: _section == Section.sources,
+          ),
+          _sheetAction(sheet, 'watchlist', '我的待看', Icons.bookmark_border),
+          _sheetAction(
+            sheet,
+            'downloads',
+            '离线缓存',
+            Icons.download_for_offline_outlined,
+          ),
+          _sheetRow(
+            sheet,
+            Section.settings,
+            '设置',
+            Icons.settings_outlined,
+            selected: _section == Section.settings,
+          ),
           if (phone) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             _sheetAction(sheet, 'refresh', '刷新片库', Icons.refresh),
             _sheetAction(
               sheet,
@@ -447,13 +484,131 @@ class _AppShellState extends State<AppShell> {
     );
     if (!mounted) return;
     if (choice is Section) {
-      setState(() => _overflowSeat = choice);
       _select(choice);
+    } else if (choice == 'watchlist') {
+      _library(watch: WatchFilter.watchlist);
+    } else if (choice == 'downloads') {
+      await _openDownloads();
     } else if (choice == 'refresh') {
       await _refreshLibrary();
     } else if (choice == 'space') {
       _toggleSpace();
     }
+  }
+
+  Widget _moreChannelTile(
+    BuildContext sheet, {
+    required Section section,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+  }) {
+    final active = _section == section;
+    return PressableLens(
+      radius: 16,
+      semanticLabel: title,
+      selected: active,
+      onTap: () => Navigator.pop(sheet, section),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          color: active
+              ? WowColors.accent.withValues(alpha: 0.14)
+              : WowColors.wash(0.05),
+          border: Border.all(
+            color: active
+                ? WowColors.accent.withValues(alpha: 0.42)
+                : WowColors.wash(0.09),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                color: active
+                    ? WowColors.accent.withValues(alpha: 0.20)
+                    : WowColors.wash(0.07),
+              ),
+              child: Icon(
+                icon,
+                size: 18,
+                color: active ? WowColors.accent : WowColors.text,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: active ? WowColors.accent : WowColors.text,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10, color: WowColors.muted),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sheetRow(
+    BuildContext sheet,
+    Section section,
+    String label,
+    IconData icon, {
+    bool selected = false,
+  }) {
+    return PressableLens(
+      radius: 16,
+      semanticLabel: label,
+      selected: selected,
+      onTap: () => Navigator.pop(sheet, section),
+      child: SizedBox(
+        height: 48,
+        child: Row(
+          children: [
+            const SizedBox(width: 12),
+            Icon(
+              icon,
+              size: 18,
+              color: selected ? WowColors.accent : WowColors.muted,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                style: WowType.body(
+                  14,
+                  color: selected ? WowColors.accent : WowColors.text,
+                ),
+              ),
+            ),
+            Icon(Icons.chevron_right, size: 16, color: WowColors.faint),
+            const SizedBox(width: 12),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _sheetAction(
@@ -488,33 +643,6 @@ class _AppShellState extends State<AppShell> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('片库已刷新'), duration: Duration(seconds: 1)),
-    );
-  }
-
-  Widget _sheetEntry(BuildContext sheet, Section s, {String? hint}) {
-    final meta = _overflowMeta[s]!;
-    final label = _destinations.firstWhere((d) => d.$1 == s).$3;
-    return PressableLens(
-      radius: 16,
-      semanticLabel: label,
-      onTap: () => Navigator.pop(sheet, s),
-      child: SizedBox(
-        height: 50,
-        child: Row(
-          children: [
-            const SizedBox(width: 12),
-            Icon(meta.icon, size: 18, color: WowColors.muted),
-            const SizedBox(width: 12),
-            Expanded(child: Text(label, style: WowType.body(14))),
-            if (hint != null) ...[
-              Text(hint, style: WowType.monoLabel(9.5)),
-              const SizedBox(width: 8),
-            ],
-            Icon(Icons.chevron_right, size: 16, color: WowColors.faint),
-            const SizedBox(width: 12),
-          ],
-        ),
-      ),
     );
   }
 
@@ -800,9 +928,7 @@ class _AppShellState extends State<AppShell> {
                               // least needs it. On a phone the header has room
                               // for a title and one icon; that is what it shows.
                               Text(
-                                _destinations
-                                    .firstWhere((d) => d.$1 == _section)
-                                    .$3,
+                                _mobileTitle(_section),
                                 style: WowType.display(
                                   width < 620 ? 18 : 20,
                                   FontWeight.w500,
@@ -867,38 +993,9 @@ class _AppShellState extends State<AppShell> {
                                 IconButton(
                                   tooltip: '搜索（⌘K）',
                                   onPressed: _search,
-                                  icon: const Icon(Icons.search, size: 19),
+                                  icon: const Icon(Icons.search, size: 20),
                                 ),
-                              // 片源与订阅是配置，不是内容，不再占一个导航席。
-                              // 窄屏在这里给常驻入口；宽屏右侧本来就有「连接片源」。
-                              // 站在片源页时这个入口就是「再点一次同一个地方」，
-                              // 于是它自己收起来。
-                              if (width < 760 && _section != Section.sources)
-                                IconButton(
-                                  tooltip: '片源与订阅',
-                                  onPressed: () => _select(Section.sources),
-                                  // 375 px 宽上顶栏一行只剩 2 px：新入口自己收窄，
-                                  // 不去挤标题，也不去动别的按钮。
-                                  visualDensity: VisualDensity.compact,
-                                  icon: const Icon(
-                                    Icons.hub_outlined,
-                                    size: 19,
-                                  ),
-                                ),
-                              // 窄屏「设置」原本只藏在第五席的「更多」弹层里：
-                              // 要先站到某个溢出分区，再点一次同一个座位。用户找不到，
-                              // 就是没有。760 以下没有侧栏，这里给它一个常驻入口。
-                              if (width < 760)
-                                IconButton(
-                                  tooltip: '设置',
-                                  onPressed: () => _select(Section.settings),
-                                  icon: const Icon(
-                                    Icons.settings_outlined,
-                                    size: 19,
-                                  ),
-                                ),
-                              const SizedBox(width: 10),
-                              if (width >= 620)
+                              if (width >= 620) ...[
                                 ActionChip(
                                   avatar: Icon(
                                     _inSpace
@@ -915,12 +1012,6 @@ class _AppShellState extends State<AppShell> {
                                       MaterialTapTargetSize.shrinkWrap,
                                   onPressed: _toggleSpace,
                                 ),
-                              // Refresh and the space switch move into the
-                              // overflow sheet on a phone: the header had 9 px
-                              // more than a 375 px screen could hold, and two
-                              // rarely used controls are the right thing to
-                              // give up, not the section title or search.
-                              if (width >= 620) ...[
                                 const SizedBox(width: 6),
                                 IconButton(
                                   tooltip: '刷新片库',
@@ -938,7 +1029,7 @@ class _AppShellState extends State<AppShell> {
                                       : const Icon(Icons.refresh, size: 19),
                                 ),
                               ],
-                              const SizedBox(width: 4),
+                              const SizedBox(width: 2),
                               ListenableBuilder(
                                 listenable: _downloads,
                                 builder: (context, _) {
@@ -949,36 +1040,27 @@ class _AppShellState extends State<AppShell> {
                                     icon: active > 0
                                         ? Badge.count(
                                             count: active,
-                                            child: Icon(
+                                            child: const Icon(
                                               Icons.downloading,
-                                              size: 19,
+                                              size: 20,
                                             ),
                                           )
                                         : const Icon(
                                             Icons.download_for_offline_outlined,
-                                            size: 19,
+                                            size: 20,
                                           ),
                                   );
                                 },
                               ),
-                              const SizedBox(width: 4),
-                              IconButton(
-                                tooltip: '我的待看',
-                                onPressed: () =>
-                                    _library(watch: WatchFilter.watchlist),
-                                icon: const Icon(
-                                  Icons.bookmark_border,
-                                  size: 19,
+                              if (width < 760)
+                                IconButton(
+                                  tooltip: '设置',
+                                  onPressed: () => _select(Section.settings),
+                                  icon: const Icon(
+                                    Icons.settings_outlined,
+                                    size: 20,
+                                  ),
                                 ),
-                              ),
-                              if (width >= 760) ...[
-                                const SizedBox(width: 8),
-                                OutlinedButton.icon(
-                                  onPressed: () => _select(Section.sources),
-                                  icon: const Icon(Icons.add, size: 16),
-                                  label: const Text('连接片源'),
-                                ),
-                              ],
                             ],
                           ),
                         ),
@@ -1059,43 +1141,32 @@ class _AppShellState extends State<AppShell> {
       );
     },
   );
-  /// The bar tracks the current section; the last four destinations share one
-  /// seat.
+  String _mobileTitle(Section s) => switch (s) {
+    Section.home => '首页',
+    Section.online => '在线',
+    Section.library => '片库',
+    Section.agent => '助手',
+    _ => _destinations.firstWhere((d) => d.$1 == s).$3,
+  };
+
+  /// 底部固定五席：首页 / 在线 / 片库 / 助手 / 更多。
+  /// 五个席位永不变形、语义统一为两个汉字；点「更多」永远单击直达功能抽屉，
+  /// 不再靠双击变形席位去猜二级入口。
   int get _navIndex => switch (_section) {
     Section.home => 0,
-    Section.library => 1,
-    Section.agent => 2,
-    Section.online => 3,
+    Section.online => 1,
+    Section.library => 2,
+    Section.agent => 3,
     _ => 4,
   };
 
-  /// The seat stands for a section instead of for the word 更多.
-  ///
-  /// A tab that always reads 更多 hides four destinations behind a tap and
-  /// still tells the user nothing about where they lead. Remembering the last
-  /// one costs nothing, shows the destination in the bar, and keeps the seat's
-  /// icon and label meaningful while the user is standing on it.
-  /// 第五席默认站「短剧」。
-  ///
-  /// 内置源包随包发，但入口原本落在「更多」弹层里：只要用户不点两次，界面
-  /// 和一个空应用没有区别——这就是「在线源」现在占第 4 席常驻的原因。
-  /// 片源与订阅是配置而不是内容，已从导航撤出，改由顶栏进入；它仍记在
-  /// 溢出表里，好让站在该页时第五席显示「片源」而不是一个无关的分区。
-  Section _overflowSeat = Section.shortDramas;
-
-  bool _isOverflow(Section s) => _overflowMeta.containsKey(s);
-
   void _navSelect(int n) {
     if (n == 4) {
-      if (_isOverflow(_section)) {
-        _showMore();
-      } else {
-        _select(_overflowSeat);
-      }
+      _showMore();
       return;
     }
     _select(
-      const [Section.home, Section.library, Section.agent, Section.online][n],
+      const [Section.home, Section.online, Section.library, Section.agent][n],
     );
   }
 
@@ -1103,12 +1174,16 @@ class _AppShellState extends State<AppShell> {
     top: false,
     minimum: const EdgeInsets.only(bottom: 6),
     child: LiquidTabBar(
-      tabs: [
-
+      tabs: const [
         LiquidTab(
-          label: '放映',
+          label: '首页',
           icon: Icons.home_outlined,
           activeIcon: Icons.home_rounded,
+        ),
+        LiquidTab(
+          label: '在线',
+          icon: Icons.travel_explore_outlined,
+          activeIcon: Icons.travel_explore_rounded,
         ),
         LiquidTab(
           label: '片库',
@@ -1116,25 +1191,15 @@ class _AppShellState extends State<AppShell> {
           activeIcon: Icons.video_library_rounded,
         ),
         LiquidTab(
-          label: 'Agent',
+          label: '助手',
           icon: Icons.auto_awesome_outlined,
           activeIcon: Icons.auto_awesome,
         ),
         LiquidTab(
-          label: '在线源',
-          icon: Icons.travel_explore_outlined,
-          activeIcon: Icons.travel_explore_rounded,
-        ),
-        // 第五席站着谁：站在一个溢出分区上就写它自己的名字，否则写上次
-        // 记住的那个。这样从顶栏进片源时，座位显示「片源」而不是「短剧」。
-        LiquidTab(
-          label:
-              _overflowMeta[_section]?.label ?? _overflowMeta[_overflowSeat]!.label,
-          icon:
-              _overflowMeta[_section]?.icon ?? _overflowMeta[_overflowSeat]!.icon,
-          activeIcon:
-              _overflowMeta[_section]?.active ??
-              _overflowMeta[_overflowSeat]!.active,
+          label: '更多',
+          icon: Icons.grid_view_outlined,
+          activeIcon: Icons.grid_view_rounded,
+          allowRetap: true,
         ),
       ],
       index: _navIndex,
@@ -1275,66 +1340,97 @@ class _AppShellState extends State<AppShell> {
             child: ListView(
               padding: EdgeInsets.symmetric(horizontal: rail ? 12 : 14),
               children: [
-                for (final d in _destinations)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Tooltip(
-                      message: rail ? d.$3 : '',
-                      child: Material(
-                        color: _section == d.$1
-                            ? WowColors.accent.withValues(alpha: .11)
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(10),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () => _select(d.$1),
-                          child: SizedBox(
-                            height: 46,
-                            child: Row(
-                              mainAxisAlignment: rail
-                                  ? MainAxisAlignment.center
-                                  : MainAxisAlignment.start,
-                              children: [
-                                if (!rail) const SizedBox(width: 12),
-                                Icon(
-                                  d.$2,
-                                  size: 19,
-                                  color: _section == d.$1
-                                      ? WowColors.accent
-                                      : WowColors.muted,
-                                ),
-                                if (!rail) ...[
-                                  const SizedBox(width: 12),
-                                  Text(
-                                    d.$3,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: _section == d.$1
-                                          ? FontWeight.w600
-                                          : FontWeight.w400,
-                                      color: _section == d.$1
-                                          ? WowColors.accent
-                                          : WowColors.muted,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  if (d.$1 == Section.agent && _agent.busy)
-                                    const SizedBox(
-                                      width: 10,
-                                      height: 10,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 1.5,
-                                      ),
-                                    ),
-                                  const SizedBox(width: 12),
-                                ],
-                              ],
-                            ),
-                          ),
+                for (var g = 0; g < _navGroups.length; g++) ...[
+                  if (!rail)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(12, g == 0 ? 0 : 12, 12, 6),
+                      child: Text(
+                        _navGroups[g].$1,
+                        style: WowType.monoLabel(
+                          9,
+                          color: WowColors.fade(0.38),
+                          spacing: 1.4,
                         ),
                       ),
+                    )
+                  else if (g > 0)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      child: Divider(height: 1, color: WowColors.line),
                     ),
-                  ),
+                  for (final section in _navGroups[g].$2)
+                    Builder(
+                      builder: (context) {
+                        final d = _destinations.firstWhere(
+                          (item) => item.$1 == section,
+                        );
+                        final active = _section == d.$1;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Tooltip(
+                            message: rail ? d.$3 : '',
+                            child: Material(
+                              color: active
+                                  ? WowColors.accent.withValues(alpha: .11)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => _select(d.$1),
+                                child: SizedBox(
+                                  height: 42,
+                                  child: Row(
+                                    mainAxisAlignment: rail
+                                        ? MainAxisAlignment.center
+                                        : MainAxisAlignment.start,
+                                    children: [
+                                      if (!rail) const SizedBox(width: 12),
+                                      Icon(
+                                        d.$2,
+                                        size: 18,
+                                        color: active
+                                            ? WowColors.accent
+                                            : WowColors.muted,
+                                      ),
+                                      if (!rail) ...[
+                                        const SizedBox(width: 12),
+                                        Text(
+                                          d.$3,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: active
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
+                                            color: active
+                                                ? WowColors.accent
+                                                : WowColors.muted,
+                                          ),
+                                        ),
+                                        const Spacer(),
+                                        if (d.$1 == Section.agent &&
+                                            _agent.busy)
+                                          const SizedBox(
+                                            width: 10,
+                                            height: 10,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 1.5,
+                                            ),
+                                          ),
+                                        const SizedBox(width: 12),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
               ],
             ),
           ),

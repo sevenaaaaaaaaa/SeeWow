@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'render_performance.dart';
 import 'skin.dart';
 import 'tokens.dart';
 
@@ -73,7 +74,12 @@ class Atmosphere extends StatelessWidget {
                 ),
               ),
             ),
-          const IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: GrainPainter(), size: Size.infinite))),
+          if (!RenderPerformance.liteVisuals)
+            const IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(painter: GrainPainter(), size: Size.infinite),
+              ),
+            ),
           ?child,
         ],
       ),

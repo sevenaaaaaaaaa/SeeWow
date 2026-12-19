@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'render_performance.dart';
 import 'skin.dart';
 import 'tokens.dart';
 
@@ -51,7 +52,9 @@ class SkinSurface extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: child,
     );
-    if (skin.isGlass && !MediaQuery.disableAnimationsOf(context)) {
+    if (skin.isGlass &&
+        !RenderPerformance.liteVisuals &&
+        !MediaQuery.disableAnimationsOf(context)) {
       surface = ClipRRect(
         borderRadius: BorderRadius.circular(radius ?? skin.spec.radius),
         child: BackdropFilter(
