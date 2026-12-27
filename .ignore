@@ -1,0 +1,18 @@
+# Ripgrep / Agent search exclusions
+dist/
+target/
+.build/
+DerivedData/
+apps/seewow/.dart_tool/
+apps/seewow/build/
+apps/seewow/ios/Pods/
+apps/seewow/macos/Pods/
+apps/seewow/android/.gradle/
+apps/seewow/android/build/
+DemoMedia/
+DemoMusic/
+.mimosa/
+.video_agent/
+tmp/
+SeeWoW/
+Cargo.lock

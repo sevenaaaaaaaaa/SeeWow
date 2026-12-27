@@ -4,6 +4,10 @@
 # folder (Awake, prep scratch, build outputs) are not versioned.
 /*
 !/.gitignore
+!/.gitattributes
+!/.ignore
+!/orca.yaml
+!/scripts/
 !/README.md
 !/design.md
 !/skins/
@@ -49,6 +53,7 @@ target/
 .build/
 DemoMedia/
 DemoMusic/
+.mimosa/
 .DS_Store
 *.log
 
