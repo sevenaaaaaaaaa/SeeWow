@@ -2,7 +2,7 @@
 
 **Cinema, made personal.** 一个以私人媒体库为中心的跨平台播放器，使用 Flutter + media_kit / libmpv。
 
-当前工作区为 **1.22.1 正式版（1.22.1+36）**：汇聚雪豹式前端清理、iOS 自动解说对齐（AVSpeechSynthesizer）、在线源瀑布流内容墙（千人千面 / 六大类分类 / 专题 / 明星 / NSFW 隔离 / 顶栏融合进侧栏）、播放器音效/画质增强与等宽音量条、桌面交互基础件（输入框焦点守卫、Esc 焦点修复、滚轮横滑、鼠标手势分层、窗口位置记忆、卡片右键菜单）以及播放器结构减负（进度局部刷新、`player_screen.dart` 2740→996 行拆分），完整交代与已知限制见 [1.22.1 发布说明](docs/releases/1.22.1.md)。上一版 **1.22.0** 推出暗房调色板、胶片轨、trickplay 缓存与章节轨（见 [1.22.0 发布说明](docs/releases/1.22.0.md)）。更早的 **1.21.8** 重新出包对齐三端版本号（[1.21.8 发布说明](docs/releases/1.21.8.md)），**1.21.7** 补齐真频谱进度条、画面中央播放暂停键、上滑调亮度与音量、小映浮窗与六款画风（[1.21.7 发布说明](docs/releases/1.21.7.md)）。
+当前工作区为 **1.22.3 正式版（1.22.3+38）**：补齐 Windows runner 的 DPAPI 加密凭据存储与 WASAPI 音频路由通知，macOS / iOS 对齐 VideoToolbox 硬解选项与渲染性能档位，桌面全屏音画同步锁推广到 macOS；完整交代见 [1.22.3 发布说明](docs/releases/1.22.3.md)。上一版 **1.22.2** 完成首页在线内容编辑化（首推 / 最近热播 / 为你推荐 / 精选专题）与桌面内置源完整版发布（[1.22.2 发布说明](docs/releases/1.22.2.md)），**1.22.1** 汇聚雪豹式前端清理、iOS 自动解说对齐（AVSpeechSynthesizer）、在线源瀑布流内容墙与播放器音效/画质增强（[1.22.1 发布说明](docs/releases/1.22.1.md)）。
 
 上一版 **1.21.5 在线源可用性版**：浅色皮肤下「在线源」的文字只有 1.05:1 对比度、搜索要等 20 个站全回才画第一行、起播拿到第一个源就播——分别改成按皮肤取色令牌、边回边画（并发 8、单站 10s）、最多 4 条线并行测速再选；在线播放接 libmpv 磁盘缓存。`v*` tag 自动五端构建并建 Release 也是那一版配齐的，见 [1.21.5 发布说明](docs/releases/1.21.5.md)。
 
@@ -16,19 +16,19 @@
 
 **质量与计划。** 当前版本的质检结论、缺陷清单与后续计划见 [路线图](docs/roadmap.md)；想确认"哪一版有什么、哪个平台现在能装什么"，见 [版本汇总](docs/release-index.md)；跨端对齐状态见 [对齐说明](docs/parity.md)。资源管理（本地目录 / Plex）的缺陷编号为 RM-01…RM-09，1.19.0 起已全部修复，对应 issue #2–#12。
 
-## 下载 1.22.2（macOS / Windows / Linux / Android；含公开无源包与桌面内置源完整版）
+## 下载 1.22.3（macOS / Windows / Linux / Android；含公开无源包与桌面内置源完整版）
 
-> 本版上 **GitHub Release**（[`v1.22.2`](https://github.com/sevenaaaaaaaaa/SeeWow/releases/tag/v1.22.2)，正式版），资产包含 macOS / Windows 的**内置源完整版（`-bundled`）**与**公开无源包（`-public-nosources`）**，以及 Linux / Android 公开包；iOS 未签名包装不上，按规则不发，只在本机自签与 iCloud 分发。逐条见 [1.22.2 发布说明](docs/releases/1.22.2.md)，校验值见 Release 里的 `SHA256SUMS.txt`。
+> 本版上 **GitHub Release**（[`v1.22.3`](https://github.com/sevenaaaaaaaaa/SeeWow/releases/tag/v1.22.3)，正式版），资产包含 macOS / Windows 的**内置源完整版（`-bundled`）**与**公开无源包（`-public-nosources`）**，以及 Linux / Android 公开包；iOS 未签名包装不上，按规则不发，只在本机自签与 iCloud 分发。逐条见 [1.22.3 发布说明](docs/releases/1.22.3.md)，校验值见 Release 里的 `SHA256SUMS.txt`。
 
 | 平台 | 安装包 | 安装与签名状态 |
 | --- | --- | --- |
-| macOS Universal | [完整版 ZIP](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.2/SeeWow-macos-1.22.2-bundled.zip)（43.1 MB，带 20 个内置站） · [公开无源包 ZIP](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.2/SeeWow-macos-1.22.2-public-nosources.zip)（43.1 MB） | macOS 13+；解压后将应用移到「应用程序」；ad-hoc 签名、未公证；公开包不含源包文件 |
-| Windows x64 | [完整版 ZIP](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.2/SeeWow-windows-1.22.2-bundled.zip)（36.6 MB，带 20 个内置站） · [公开无源包 ZIP](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.2/SeeWow-windows-1.22.2-public-nosources.zip)（36.6 MB） | 解压后运行 `seewow.exe`；公开包不含源包文件 |
-| Android | [下载 APK](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.2/SeeWow-Android-1.22.2.apk)（108.7 MB） | Android 7.0+；开发签名；运行时不启用站点，包里也没有源包文件 |
-| Linux x64 | [下载 tar.gz](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.2/SeeWow-linux-1.22.2-public-nosources.tar.gz)（14.3 MB） | 解压后运行 `seewow`，需要系统 libmpv |
-| iOS / iPadOS ARM64 | 本机未签名包（带 20 个站，未上传） | iOS 15+；**未签名**，需用自己的证书与描述文件重签；不在 Release 里 |
+| macOS Universal | [完整版 ZIP](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.3/SeeWow-macos-1.22.3-bundled.zip)（43.1 MB，带 20 个内置站） · [公开无源包 ZIP](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.3/SeeWow-macos-1.22.3-public-nosources.zip)（43.1 MB） | macOS 13+；解压后将应用移到「应用程序」；ad-hoc 签名、未公证；公开包不含源包文件 |
+| Windows x64 | [完整版 ZIP](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.3/SeeWow-windows-1.22.3-bundled.zip)（36.6 MB，带 20 个内置站） · [公开无源包 ZIP](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.3/SeeWow-windows-1.22.3-public-nosources.zip)（36.6 MB） | 解压后运行 `seewow.exe`；公开包不含源包文件 |
+| Android | [下载 APK](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.3/SeeWow-Android-1.22.3.apk)（108.7 MB） | Android 7.0+；开发签名；运行时不启用站点，包里也没有源包文件 |
+| Linux x64 | [下载 tar.gz](https://github.com/sevenaaaaaaaaa/SeeWow/releases/download/v1.22.3/SeeWow-linux-1.22.3-public-nosources.tar.gz)（14.3 MB） | 解压后运行 `seewow`，需要系统 libmpv |
+| iOS / iPadOS ARM64 | 本机未签名包（带内置源，未上传） | iOS 15+；**未签名**，需用自己的证书与描述文件重签；不在 Release 里 |
 
-桌面端 macOS / Windows 同时提供带内置源的完整版与不带源的公开包；Linux / Android 为公开无源包；iOS 只有本机未签名包（带源，不上 Release）。
+桌面端 macOS / Windows 同时提供带内置源的完整版与不带源的公开包；Linux / Android 为公开无源包；iOS 只有本机未签名包（带源，不上 Release）；本机 Android 预览 APK 亦带内置源并同步 iCloud。
 
 AI 功能默认关闭，需要用户自行配置 API；自动解说依赖系统语音（macOS / Windows / Linux 各自内置）。使用前请阅读 [功能与数据说明](docs/ai-watch.md)。
 

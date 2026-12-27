@@ -30,11 +30,12 @@ apps/seewow/tool/build_ios_ipa.sh --no-pub
 
 当前机器中 Apple Development 证书有效且团队匹配，但 Xcode 没有配置开发者账号，也没有本 App 的 provisioning profile。标准开发签名导出因此失败。本包按用户提供的证书和安装工具重签使用；它不是 App Store / TestFlight 包，也不是已签名的直接安装包。
 
-## 验证记录（1.22.1+36 发版，2026-12-10）
+## 验证记录（1.22.1+36 发版，2026-12-10；1.22.3+38 已由本地脚本重出，2026-12-27）
 
 - `flutter test --concurrency=1` **655 项通过 / 2 项按需跳过 / 0 失败**（含 iOS 语音后端、桌面交互与播放器位置局部刷新测试）。
 - `flutter analyze lib test` 108 条 info、0 error / 0 warning；剩余全部是 SDK 对 `material.dart` 导入的弃用提示（迁移决策见 [1.22.1](releases/1.22.1.md)）。
 - 真机 ARM64 Release 构建通过并打包 IPA（`dist/SeeWow-iOS-1.22.1-arm64-unsigned.ipa`，19,410,340 B，sha256 `d410f334601e994e…`，已同步至 iCloud Drive 根目录）；Mach-O 平台为 IOS，最低系统 15.0。
+- 1.22.3 本地带源重建：`dist/SeeWow-iOS-1.22.3-arm64-unsigned.ipa`（19,465,078 B，sha256 `247b4027f4b92259…`，构建戳 `360a510 2026-12-27T04:35`），已同步至 iCloud Drive 根目录。
 - AVSpeechSynthesizer 渲染路径、系统画中画与锁屏交互均待真机确认。
 - IPA ZIP 完整性、包目录、设备架构和校验和经过检查。
 
