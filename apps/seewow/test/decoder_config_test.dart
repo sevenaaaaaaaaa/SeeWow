@@ -45,6 +45,58 @@ void main() {
       expect(DecoderConfig.resolveThreads(8, cpuCount: 4), 4);
     });
 
+    test('macOS 对齐 VideoToolbox 解码核心与平台可选列表', () {
+      expect(
+        DecoderConfig.availableHwdecModes(isWindows: false, isMacOS: true),
+        [
+          HwdecMode.auto,
+          HwdecMode.videotoolbox,
+          HwdecMode.videotoolboxCopy,
+          HwdecMode.software,
+        ],
+      );
+      expect(
+        DecoderConfig.resolveHwdec(
+          HwdecMode.videotoolbox,
+          isWindows: false,
+          isMacOS: true,
+          isIOS: false,
+        ),
+        'videotoolbox,auto-safe',
+      );
+      expect(
+        DecoderConfig.resolveHwdec(
+          HwdecMode.videotoolboxCopy,
+          isWindows: false,
+          isMacOS: true,
+          isIOS: false,
+        ),
+        'videotoolbox-copy,auto-copy',
+      );
+      expect(
+        DecoderConfig.normalizeHwdec(
+          HwdecMode.d3d11vaCopy,
+          isWindows: false,
+          isMacOS: true,
+        ),
+        HwdecMode.auto,
+      );
+      final props = DecoderConfig.mpvProperties(
+        hwdec: HwdecMode.auto,
+        threads: 0,
+        performance: PerformanceMode.smooth,
+        isWindows: false,
+        isMacOS: true,
+        isIOS: false,
+        cpuCount: 8,
+      );
+      expect(props['hwdec'], 'videotoolbox,auto-safe');
+      expect(props['vd-lavc-fast'], 'yes');
+      expect(props['video-sync'], 'audio');
+      expect(props['framedrop'], 'decoder+vo');
+      expect(props['scale'], 'bilinear');
+    });
+
     test('Windows 默认启用轻量流畅视觉，可由用户档位覆盖', () {
       expect(
         DecoderConfig.useLiteVisuals(PerformanceMode.auto, isWindows: true),

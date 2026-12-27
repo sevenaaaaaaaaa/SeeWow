@@ -14,6 +14,7 @@ import '../data/library_store.dart';
 import '../design/cinema_widgets.dart';
 import '../design/liquid_glass.dart';
 import '../design/liquid_nav.dart';
+import '../design/render_performance.dart';
 import '../design/tokens.dart';
 import '../design/skin_surface.dart';
 import '../domain/library_intelligence.dart';
@@ -216,17 +217,18 @@ class _AppShellState extends State<AppShell> {
     _agent.load().catchError((Object e) {
       debugPrint('Agent history unavailable');
     });
+    final liteVisuals = RenderPerformance.liteVisuals;
     _onlineFeed = OnlineFeedController(
       widget.online,
       _store,
       _agent,
-      // Windows 低压 U 上限制并发连接，避免首帧与多站 TLS/JSON 争夺主线程。
-      service: OnlineVodService(concurrency: Platform.isWindows ? 4 : 8),
+      // 流畅节能 / Windows 集显模式下限制并发连接，避免首帧与多站 TLS/JSON 争夺主线程。
+      service: OnlineVodService(concurrency: liteVisuals ? 4 : 8),
     );
     _wireShake();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _launch();
-      if (Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      if (liteVisuals && !Platform.environment.containsKey('FLUTTER_TEST')) {
         Future<void>.delayed(
           const Duration(milliseconds: 250),
           () => _onlineFeed?.refresh(),
@@ -392,7 +394,9 @@ class _AppShellState extends State<AppShell> {
         widget.online,
         _store,
         _agent,
-        service: OnlineVodService(concurrency: Platform.isWindows ? 4 : 8),
+        service: OnlineVodService(
+          concurrency: RenderPerformance.liteVisuals ? 4 : 8,
+        ),
         allowNsfw: true,
       );
     });

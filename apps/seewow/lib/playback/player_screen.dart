@@ -209,12 +209,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
     _level = AudioLevel(_player)..addListener(_aiChanged);
     _window.addListener(_aiChanged);
-    // Windows 流畅/集显模式下跳过 2 秒动画片头，防止片头动效与全屏切换叠加导致音画错位。
+    // 流畅/集显模式下跳过 2 秒动画片头，防止片头动效与全屏切换叠加导致音画错位。
     _introDone =
         widget.isLive ||
         widget.item.kind == MediaKind.audio ||
         _prefs.entrance == EntranceStyle.none ||
-        (Platform.isWindows && RenderPerformance.liteVisuals);
+        RenderPerformance.liteVisuals;
     _prefs.addListener(_playbackPreferencesChanged);
     RemoteHub.instance.attach(this);
     PlaybackWindow.channel.setMethodCallHandler(_platformEvent);
@@ -308,14 +308,13 @@ class _PlayerScreenState extends State<PlayerScreen>
               );
             }
           }
-          // Windows 全屏切换会重建 Win32 HWND / ANGLE 交换链（耗时 150–500ms），
-          // 若切换瞬间音轨已在走而视频帧阻塞，音频会永久超前（音画不同步）。
-          // 切全屏前短暂暂停，等交换链稳定后再恢复播放即可完全锁住音画同步。
-          final pauseForWindowsFullscreen =
-              Platform.isWindows && wantsFullscreen && _player.state.playing;
-          if (pauseForWindowsFullscreen) await _player.pause();
+          // 桌面全屏切换会重建原生交换链 / 窗口尺寸（Windows Win32 / ANGLE 约
+          // 150–500ms，macOS 也有原生全屏过渡动画），若切换瞬间音轨已在走而视频帧
+          // 阻塞，音频会超前（音画不同步）。切全屏前短暂暂停，等交换链稳定后再恢复。
+          final pauseForFullscreen = wantsFullscreen && _player.state.playing;
+          if (pauseForFullscreen) await _player.pause();
           await _window.begin(enterFullscreen: wantsFullscreen);
-          if (pauseForWindowsFullscreen && mounted) {
+          if (pauseForFullscreen && mounted) {
             await Future<void>.delayed(const Duration(milliseconds: 140));
             if (mounted && (_foreground || _backgroundAllowed)) {
               await _player.play();
@@ -401,12 +400,12 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   /// 音频电平采样会每 4 秒另起一个 libmpv 解码实例并写临时 WAV。
-  /// 网络流（重拉分片翻倍占带宽）与 Windows 集显/流畅模式默认关闭，避免抢占
+  /// 网络流（重拉分片翻倍占带宽）与流畅节能/Windows 集显模式默认关闭，避免抢占
   /// 低压 CPU 与磁盘 I/O 引起全屏卡顿和音画漂移。
   bool _allowAudioMeter(String locator) {
     if (!_prefs.meter) return false;
     if (StreamCache.isNetwork(locator)) return false;
-    if (Platform.isWindows && RenderPerformance.liteVisuals) return false;
+    if (RenderPerformance.liteVisuals) return false;
     return true;
   }
 

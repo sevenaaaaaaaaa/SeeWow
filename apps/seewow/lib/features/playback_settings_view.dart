@@ -20,7 +20,7 @@ class _PlaybackSettingsViewState extends State<PlaybackSettingsView> {
   late bool _fullscreen = _prefs.fullscreen,
       _background = _prefs.background,
       _meter = _prefs.meter;
-  late HwdecMode _hwdec = _prefs.hwdec;
+  late HwdecMode _hwdec = DecoderConfig.normalizeHwdec(_prefs.hwdec);
   late int _decoderThreads = _prefs.decoderThreads;
   late bool _gpuRender = _prefs.gpuRender;
   late PerformanceMode _performance = _prefs.performance;
@@ -120,7 +120,7 @@ class _PlaybackSettingsViewState extends State<PlaybackSettingsView> {
                   : (v) => setState(() => _meter = v ?? false),
               title: const Text('显示原片音频电平'),
               subtitle: const Text(
-                '通过解码器读取 RMS 响度；Windows 集显流畅模式与网络流默认跳过以防止额外占满 CPU。',
+                '通过解码器读取 RMS 响度；流畅节能模式与网络流默认跳过以防止额外占满 CPU。',
               ),
             ),
             const Divider(),
@@ -134,7 +134,7 @@ class _PlaybackSettingsViewState extends State<PlaybackSettingsView> {
               isExpanded: true,
               decoration: const InputDecoration(labelText: '硬件解码核心（硬解 / 软解）'),
               items: [
-                for (final mode in HwdecMode.values)
+                for (final mode in DecoderConfig.availableHwdecModes())
                   DropdownMenuItem(value: mode, child: Text(mode.label)),
               ],
               onChanged: _busy ? null : (v) => setState(() => _hwdec = v!),

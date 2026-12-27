@@ -285,7 +285,7 @@ extension _PlayerAudio on _PlayerScreenState {
                   ),
                   const SizedBox(height: 14),
                   section('解码核心（硬解 / 软解）', [
-                    for (final mode in HwdecMode.values)
+                    for (final mode in DecoderConfig.availableHwdecModes())
                       chip(
                         mode.shortLabel,
                         prefs.hwdec == mode,

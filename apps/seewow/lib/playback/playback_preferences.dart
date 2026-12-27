@@ -67,10 +67,12 @@ class PlaybackPreferences extends ChangeNotifier {
           .where((v) => v.name == j['deband'])
           .firstOrNull ??
           Deband.off;
-      hwdec = HwdecMode.values
-          .where((v) => v.name == j['hwdec'])
-          .firstOrNull ??
-          HwdecMode.auto;
+      hwdec = DecoderConfig.normalizeHwdec(
+        HwdecMode.values
+                .where((v) => v.name == j['hwdec'])
+                .firstOrNull ??
+            HwdecMode.auto,
+      );
       decoderThreads = (j['decoderThreads'] as num? ?? 0).clamp(0, 32).toInt();
       gpuRender = j['gpuRender'] != false;
       performance = PerformanceMode.values
@@ -124,7 +126,7 @@ class PlaybackPreferences extends ChangeNotifier {
     PerformanceMode? performanceMode,
     int? delayMs,
   }) async {
-    if (hwdecMode != null) hwdec = hwdecMode;
+    if (hwdecMode != null) hwdec = DecoderConfig.normalizeHwdec(hwdecMode);
     if (threads != null) decoderThreads = threads.clamp(0, 32);
     if (gpuRendering != null) gpuRender = gpuRendering;
     if (performanceMode != null) performance = performanceMode;
@@ -199,7 +201,7 @@ class PlaybackPreferences extends ChangeNotifier {
     if (sensitiveScan) {
       SensitiveContentClient.validateEndpoint(sensitiveEndpoint);
     }
-    final nextHwdec = hwdec ?? this.hwdec;
+    final nextHwdec = DecoderConfig.normalizeHwdec(hwdec ?? this.hwdec);
     final nextThreads = (decoderThreads ?? this.decoderThreads).clamp(0, 32);
     final nextGpuRender = gpuRender ?? this.gpuRender;
     final nextPerf = performance ?? this.performance;

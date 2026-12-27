@@ -10,39 +10,68 @@ import '../domain/media_item.dart';
 String sourceSecretKey(MediaSource source) => 'source.${source.id}';
 
 /// Host capabilities SeeWow needs but Flutter does not expose:
-/// SMB mounting (NetFS on macOS) and secret storage (Keychain on macOS).
+/// SMB mounting (NetFS on macOS) and secret storage (Keychain on macOS / iOS,
+/// DPAPI on Windows).
 ///
-/// macOS goes through the runner channel; other platforms fall back to process
-/// helpers plus a 0600 secrets file, so the app still runs before those
-/// platforms get their own native bridge.
+/// macOS / iOS / Windows go through the runner channel; other platforms fall
+/// back to process helpers plus a 0600 secrets file, so the app still runs
+/// before those platforms get their own native bridge.
 class NativeBridge {
   static const MethodChannel _channel = MethodChannel('seewow/native');
 
+  static bool get _usesNativeSecrets =>
+      Platform.isMacOS || Platform.isIOS || Platform.isWindows;
+
   static Future<String?> secretRead(String key) async {
-    if (Platform.isMacOS || Platform.isIOS) {
+    if (_usesNativeSecrets) {
       try {
         // On macOS the host bridge falls back to its own JSON store when the
         // Keychain item was created by a differently-signed build.
-        return await _channel.invokeMethod<String>('secret.read', {'key': key});
+        final value = await _channel.invokeMethod<String>('secret.read', {
+          'key': key,
+        });
+        if (value != null) return value;
+        // Windows may still have a plaintext secrets.json from older builds.
+        if (Platform.isWindows) return await _migrateLegacySecret(key);
+        return null;
       } on MissingPluginException {
         if (Platform.isIOS) throw NativeException('iOS 钥匙串未就绪，请重新打开应用');
         // fall through to file storage
       } on PlatformException catch (e) {
         if (Platform.isIOS) throw NativeException(e.message ?? '读取凭据失败');
-        // fall through to the file store on macOS rather than losing access
+        // fall through to the file store on macOS / Windows rather than losing access
       }
     }
     return _fileSecrets.read(key);
   }
 
+  /// One-time migration from the old plaintext file into Windows DPAPI storage.
+  static Future<String?> _migrateLegacySecret(String key) async {
+    final legacy = await _fileSecrets.read(key);
+    if (legacy == null) return null;
+    try {
+      final saved = await _channel.invokeMethod<bool>('secret.write', {
+        'key': key,
+        'value': legacy,
+      });
+      if (saved == true) await _fileSecrets.delete(key);
+    } catch (_) {
+      // Keep the legacy value readable if the native store is unavailable.
+    }
+    return legacy;
+  }
+
   static Future<void> secretWrite(String key, String value) async {
-    if (Platform.isMacOS || Platform.isIOS) {
+    if (_usesNativeSecrets) {
       try {
         final ok = await _channel.invokeMethod<bool>('secret.write', {
           'key': key,
           'value': value,
         });
-        if (ok == true) return;
+        if (ok == true) {
+          if (Platform.isWindows) await _fileSecrets.delete(key);
+          return;
+        }
         if (Platform.isIOS) throw NativeException('无法保存到 iOS 钥匙串');
       } on MissingPluginException {
         if (Platform.isIOS) throw NativeException('iOS 钥匙串未就绪，请重新打开应用');
@@ -56,10 +85,14 @@ class NativeBridge {
   }
 
   static Future<void> secretDelete(String key) async {
-    if (Platform.isMacOS || Platform.isIOS) {
+    if (_usesNativeSecrets) {
       try {
         await _channel.invokeMethod<bool>('secret.delete', {'key': key});
         if (Platform.isIOS) return;
+        if (Platform.isWindows) {
+          await _fileSecrets.delete(key);
+          return;
+        }
       } on MissingPluginException {
         if (Platform.isIOS) throw NativeException('iOS 钥匙串未就绪');
         // ignore
@@ -212,7 +245,7 @@ class _FileSecrets {
 
   Future<void> delete(String key) async {
     final data = await _load();
-    data.remove(key);
+    if (data.remove(key) == null) return;
     await _persist(data);
   }
 }

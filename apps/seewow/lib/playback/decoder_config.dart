@@ -14,7 +14,11 @@ enum PerformanceMode { auto, smooth, quality }
 
 extension PerformanceModeLabel on PerformanceMode {
   String get label => switch (this) {
-    PerformanceMode.auto => '自动（Windows 集显优化）',
+    PerformanceMode.auto => Platform.isWindows
+        ? '自动（Windows 集显优化）'
+        : Platform.isMacOS
+        ? '自动（Mac 保留完整特效）'
+        : '自动',
     PerformanceMode.smooth => '流畅节能（低压 CPU / 核显推荐）',
     PerformanceMode.quality => '完整特效（独显 / 高配）',
   };
@@ -36,6 +40,8 @@ enum HwdecMode {
   d3d11vaCopy,
   d3d11va,
   dxva2Copy,
+  videotoolbox,
+  videotoolboxCopy,
   software,
 }
 
@@ -45,6 +51,8 @@ extension HwdecModeLabel on HwdecMode {
     HwdecMode.d3d11vaCopy => 'D3D11VA 硬解拷贝（Intel 核显最稳）',
     HwdecMode.d3d11va => 'D3D11VA 直通硬解（零拷贝最低 CPU）',
     HwdecMode.dxva2Copy => 'DXVA2 兼容硬解（旧驱动 / 老核显）',
+    HwdecMode.videotoolbox => 'VideoToolbox 直通硬解（Apple 芯片 / Intel Mac 推荐）',
+    HwdecMode.videotoolboxCopy => 'VideoToolbox 硬解拷贝（兼容性 / 旧设备）',
     HwdecMode.software => 'CPU 多线程软解（不依赖显卡驱动）',
   };
 
@@ -53,6 +61,8 @@ extension HwdecModeLabel on HwdecMode {
     HwdecMode.d3d11vaCopy => 'D3D11VA 拷贝',
     HwdecMode.d3d11va => 'D3D11VA 直通',
     HwdecMode.dxva2Copy => 'DXVA2 兼容',
+    HwdecMode.videotoolbox => 'VideoToolbox 直通',
+    HwdecMode.videotoolboxCopy => 'VideoToolbox 拷贝',
     HwdecMode.software => 'CPU 软解',
   };
 }
@@ -74,6 +84,50 @@ class DecoderConfig {
     PerformanceMode.auto => isWindows ?? Platform.isWindows,
   };
 
+  /// 当前平台真正可选的解码核心列表：Windows 展示 D3D11VA / DXVA2，
+  /// macOS / iOS 展示 VideoToolbox，Linux / Android 只保留自动与软解。
+  static List<HwdecMode> availableHwdecModes({
+    bool? isWindows,
+    bool? isMacOS,
+    bool? isIOS,
+  }) {
+    final win = isWindows ?? Platform.isWindows;
+    if (win) {
+      return const [
+        HwdecMode.auto,
+        HwdecMode.d3d11vaCopy,
+        HwdecMode.d3d11va,
+        HwdecMode.dxva2Copy,
+        HwdecMode.software,
+      ];
+    }
+    final apple = (isMacOS ?? Platform.isMacOS) || (isIOS ?? Platform.isIOS);
+    if (apple) {
+      return const [
+        HwdecMode.auto,
+        HwdecMode.videotoolbox,
+        HwdecMode.videotoolboxCopy,
+        HwdecMode.software,
+      ];
+    }
+    return const [HwdecMode.auto, HwdecMode.software];
+  }
+
+  /// 把旧配置或其他平台的选项收敛到当前平台可用的解码核心。
+  static HwdecMode normalizeHwdec(
+    HwdecMode mode, {
+    bool? isWindows,
+    bool? isMacOS,
+    bool? isIOS,
+  }) {
+    final available = availableHwdecModes(
+      isWindows: isWindows,
+      isMacOS: isMacOS,
+      isIOS: isIOS,
+    );
+    return available.contains(mode) ? mode : HwdecMode.auto;
+  }
+
   /// 解析交给 libmpv 的 `--hwdec` 字符串。
   static String resolveHwdec(
     HwdecMode mode, {
@@ -94,6 +148,10 @@ class DecoderConfig {
       HwdecMode.d3d11vaCopy => win ? 'd3d11va-copy,auto-copy' : 'auto-copy',
       HwdecMode.d3d11va => win ? 'd3d11va,d3d11va-copy' : 'auto-safe',
       HwdecMode.dxva2Copy => win ? 'dxva2-copy,d3d11va-copy' : 'auto-copy',
+      HwdecMode.videotoolbox =>
+        (mac || ios) ? 'videotoolbox,auto-safe' : 'auto-safe',
+      HwdecMode.videotoolboxCopy =>
+        (mac || ios) ? 'videotoolbox-copy,auto-copy' : 'auto-copy',
       HwdecMode.auto =>
         win
             // Windows ANGLE 纹理链路下，`d3d11va-copy` 走 Intel QSV/NVIDIA/AMD
@@ -139,10 +197,17 @@ class DecoderConfig {
     int audioDelayMs = 0,
     bool highScale = false,
     bool? isWindows,
+    bool? isMacOS,
+    bool? isIOS,
     int? cpuCount,
   }) {
     final lite = useLiteVisuals(performance, isWindows: isWindows);
-    final resolvedHwdec = resolveHwdec(hwdec, isWindows: isWindows);
+    final resolvedHwdec = resolveHwdec(
+      hwdec,
+      isWindows: isWindows,
+      isMacOS: isMacOS,
+      isIOS: isIOS,
+    );
     final resolvedThreads = resolveThreads(threads, cpuCount: cpuCount);
     final delaySec = (audioDelayMs.clamp(-2000, 2000) / 1000.0)
         .toStringAsFixed(3);
