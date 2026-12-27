@@ -4,7 +4,6 @@
 #include <wincrypt.h>
 #include <objbase.h>
 #include <mmdeviceapi.h>
-#include <functiondiscoverykeys_devpkey.h>
 #include <propidl.h>
 #include <wrl/client.h>
 
@@ -34,6 +33,13 @@ const unsigned char kSecretsEntropy[] = "SeeWow.secrets.v1";
 constexpr DWORD kFormFactorSpeakers = 1;
 constexpr DWORD kFormFactorHeadphones = 3;
 constexpr DWORD kFormFactorHeadset = 5;
+
+// {1da5d803-d492-4edd-8c23-e0c0ffee7f0e}, 0 — PKEY_AudioEndpoint_FormFactor.
+// 本地定义属性键，避免不同 Windows SDK / 链接库对 PKEY 导出位置的差异。
+constexpr PROPERTYKEY kAudioEndpointFormFactor = {
+    {0x1da5d803, 0xd492, 0x4edd,
+     {0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}},
+    0};
 
 std::wstring SecretsFilePath() {
   wchar_t buffer[kMaxPathChars];
@@ -387,7 +393,7 @@ struct WindowsNativeBridge::Impl {
     if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, store.GetAddressOf())) &&
         store) {
       PROPVARIANT value = {};
-      if (SUCCEEDED(store->GetValue(PKEY_AudioEndpoint_FormFactor, &value)) &&
+      if (SUCCEEDED(store->GetValue(kAudioEndpointFormFactor, &value)) &&
           value.vt == VT_UI4) {
         form_factor = static_cast<DWORD>(value.ulVal);
       }
